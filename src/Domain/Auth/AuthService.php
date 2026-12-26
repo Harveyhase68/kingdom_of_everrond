@@ -128,19 +128,20 @@ final readonly class AuthService
             $this->db->execute(
                 "INSERT INTO user_profile (
                     uspr_user_id, uspr_locale, uspr_rank_key, uspr_score, uspr_prestige,
-                    uspr_tick_minutes, uspr_ruler_tile_id, uspr_updated_at
-                 ) VALUES (:uid, :loc, 'mayor', 100, 0, :ticks, :tid, :now)",
+                    uspr_tick_minutes, uspr_last_tick_accrual_at, uspr_ruler_tile_id, uspr_updated_at
+                 ) VALUES (:uid, :loc, 'mayor', 100, 0, :ticks, :now0, :tid, :now)",
                 [
                     ':uid' => $userId,
                     ':loc' => $locale,
                     ':ticks' => $initialTicks,
+                    ':now0' => $now,
                     ':tid' => $tileId,
                     ':now' => $now,
                 ],
             );
 
             $popCfg = $this->rules->section('population');
-            $initPop = is_numeric($popCfg['initial_population'] ?? null) ? (float) $popCfg['initial_population'] : 80.0;
+            $initPop = is_numeric($popCfg['initial_population'] ?? null) ? (float) $popCfg['initial_population'] : 0.0;
 
             $this->db->execute(
                 'INSERT INTO settlement (
@@ -313,7 +314,7 @@ final readonly class AuthService
     private function initializeStarterBuildings(int $settlementId): void
     {
         $starters = [
-            ['house', 1, 100, null],
+            ['house', 0, 100, null],
             ['warehouse', 1, 100, null],
             ['well', 1, 100, null],
             ['farm', 1, 100, null],

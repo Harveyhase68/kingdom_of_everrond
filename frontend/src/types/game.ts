@@ -65,10 +65,39 @@ export interface HexTile {
   ore_richness: number;
   owner_user_id: number | null;
   owner_username: string | null;
+  owner_score: number | null;
+  owner_rank: string | null;
+  owner_avatar_media_id: number | null;
+  owner_capital_q: number | null;
+  owner_capital_r: number | null;
+  owner_faction_tag: string | null;
   tile_role: 'wild' | 'city' | 'outpost';
   settlement_name: string | null;
   is_capital: boolean;
   is_own: boolean;
+  can_claim_adjacent: boolean;
+}
+
+export interface RulerTask {
+  id: number;
+  task_type: string;
+  target_tile_id: number | null;
+  payload: Record<string, unknown>;
+  started_at: number;
+  travel_until: number;
+  finish_at: number;
+}
+
+export interface ActiveMarch {
+  id: number;
+  order_type: string;
+  target_tile_id: number;
+  target_q: number | null;
+  target_r: number | null;
+  target_username: string | null;
+  units: Record<string, number>;
+  departed_at: number;
+  arrive_at: number;
 }
 
 export interface UserSession {
@@ -76,6 +105,7 @@ export interface UserSession {
   username: string;
   role: string;
   email: string | null;
+  server_time?: number;
   profile: {
     uspr_locale: string;
     uspr_rank_key: string;
@@ -84,7 +114,21 @@ export interface UserSession {
     uspr_tick_minutes: number;
     uspr_avatar_media_id: number | null;
   };
-  settlements: Array<{ setl_id: number; setl_name: string; setl_is_capital: number; setl_tile_id: number }>;
+  settlements: Array<{
+    setl_id: number;
+    setl_name: string;
+    setl_is_capital: number;
+    setl_tile_id: number;
+    mpti_q: number;
+    mpti_r: number;
+  }>;
+  ruler_tasks: RulerTask[];
+  active_marches: ActiveMarch[];
+  next_expansion_durations?: {
+    travel_seconds: number;
+    build_seconds: number;
+    total_seconds: number;
+  };
 }
 
 export interface MessageDetail {

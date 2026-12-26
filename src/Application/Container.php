@@ -96,7 +96,7 @@ final readonly class Container
         $this->messaging = new MessagingService($db, $config, $this->translator);
         $this->auth = new AuthService($db, $config, $rules, $this->mapGenerator, $this->ledger, $this->tickBank);
         $this->media = new MediaAssetService($db, $config);
-        $this->scheduler = new OpportunisticScheduler($db, $config, $this->military, $this->research, $this->ranking);
+        $this->scheduler = new OpportunisticScheduler($db, $config, $this->military, $this->research, $this->ranking, $this->territory);
     }
 
     public function worldClock(): WorldClock

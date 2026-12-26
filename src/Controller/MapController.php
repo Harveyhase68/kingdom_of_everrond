@@ -54,12 +54,12 @@ final readonly class MapController
     public function claimTile(Request $req): Response
     {
         $user = $this->c->auth->authenticateToken($req->bearerToken());
-        $tile = $this->c->territory->claimAdjacentTile(
+        $task = $this->c->territory->startOutpostExpansion(
             (int) $user['usac_id'],
             $req->bodyInt('tile_id'),
             $req->bodyString('role', 'outpost'),
         );
-        return Response::json(['ok' => true, 'data' => $tile], 201);
+        return Response::json(['ok' => true, 'data' => $task], 201);
     }
 
     public function adminExpand(Request $req): Response

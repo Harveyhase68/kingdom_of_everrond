@@ -190,28 +190,48 @@ final readonly class QuestEventService
     }
 
     /**
-     * Starts a ruler activity such as visiting the Church (15 minutes) or the Legendary Smith.
+     * Starts a ruler activity such as visiting the Church (15 minutes), Legendary Smith (10m), or Diplomacy.
      *
-     * @return array{activity: string, complete_at: int}
+     * @return array{task_id: int, activity: string, complete_at: int}
      */
     public function startRulerActivity(int $userId, string $activity, ?int $now = null): array
     {
         $now ??= time();
         $durations = [
-            'visit_church' => 900,         // 15 minutes per church visit
+            'visit_church' => 900,          // 15 minutes per church visit
             'visit_legendary_smith' => 600, // 10 minutes journey to Legendary Smith
+            'diplomacy_mission' => 1200,    // 20 minutes diplomatic envoy
         ];
         if (!isset($durations[$activity])) {
             throw new DomainException('Unknown ruler activity: ' . $activity, 'unknown_activity', 400);
         }
 
-        $completeAt = $now + $durations[$activity];
-        $this->db->execute(
-            'UPDATE user_profile SET uspr_ruler_activity = :act, uspr_ruler_activity_until = :until, uspr_updated_at = :now WHERE uspr_user_id = :uid',
-            [':act' => $activity, ':until' => $completeAt, ':now' => $now, ':uid' => $userId],
-        );
+        return $this->db->transaction(function () use ($userId, $activity, $durations, $now): array {
+            $busy = $this->db->fetchOne(
+                "SELECT rtask_id FROM ruler_task WHERE rtask_user_id = :uid AND rtask_status = 'active' AND rtask_finish_at > :now LIMIT 1",
+                [':uid' => $userId, ':now' => $now],
+            );
+            if ($busy !== null) {
+                throw new DomainException('Your ruler is already busy with another task. Cancel it first to start a new one.', 'ruler_busy', 409);
+            }
 
-        return ['activity' => $activity, 'complete_at' => $completeAt];
+            $completeAt = $now + $durations[$activity];
+            $this->db->execute(
+                "INSERT INTO ruler_task (
+                    rtask_user_id, rtask_task_type, rtask_target_tile_id, rtask_payload_json,
+                    rtask_started_at, rtask_travel_until, rtask_finish_at, rtask_status
+                 ) VALUES (:uid, :act, NULL, '{}', :now1, :now2, :fin, 'active')",
+                [':uid' => $userId, ':act' => $activity, ':now1' => $now, ':now2' => $now, ':fin' => $completeAt],
+            );
+            $taskId = $this->db->lastInsertId();
+
+            $this->db->execute(
+                'UPDATE user_profile SET uspr_ruler_activity = :act, uspr_ruler_activity_until = :until, uspr_updated_at = :now WHERE uspr_user_id = :uid',
+                [':act' => $activity, ':until' => $completeAt, ':now' => $now, ':uid' => $userId],
+            );
+
+            return ['task_id' => $taskId, 'activity' => $activity, 'complete_at' => $completeAt];
+        });
     }
 
     /**

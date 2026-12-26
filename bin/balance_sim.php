@@ -178,9 +178,10 @@ for ($day = 1; $day <= $simDays; $day++) {
             }
         }
 
-        // Building upgrades (prioritize warehouse, farm, well, house, bakery, iron_mine, vault, blacksmith, church)
-        $buildOrder = ['farm', 'well', 'bakery', 'house', 'warehouse', 'forestry', 'quarry', 'iron_mine', 'vault', 'church', 'blacksmith', 'gold_mine', 'pottery'];
-        $pick = $buildOrder[($day + $uid) % count($buildOrder)];
+        // Building upgrades (always build first House immediately so settlers arrive!)
+        $houseLvl = (int) ($snap['buildings']['house']['level'] ?? 0);
+        $buildOrder = ['house', 'farm', 'well', 'bakery', 'warehouse', 'forestry', 'quarry', 'iron_mine', 'vault', 'church', 'blacksmith', 'gold_mine', 'pottery'];
+        $pick = $houseLvl < 1 ? 'house' : $buildOrder[($day + $uid) % count($buildOrder)];
         try {
             $c->buildingQueue->enqueueUpgrade($uid, $sid, $pick, $clock, $now);
             $stats['upgrades_queued']++;

@@ -61,6 +61,7 @@ final class MapAndMilitaryTest extends TestCase
         $att = $c->auth->register('attacker_one', 'SecurePass123!', '10.10.0.2', null, false, 'en', $epoch);
         $def = $c->auth->register('defender_one', 'SecurePass123!', '10.10.0.3', null, false, 'en', $epoch);
 
+        $c->db->execute('UPDATE settlement SET setl_population = 120000 WHERE setl_id IN (:s1, :s2)', [':s1' => $att['settlement_id'], ':s2' => $def['settlement_id']]);
         $c->ledger->creditResources($att['settlement_id'], ['gold' => 5000, 'wood' => 5000, 'swords' => 100, 'shields' => 100], true);
         $c->ledger->creditResources($def['settlement_id'], ['gold' => 5000, 'wood' => 5000, 'swords' => 100, 'shields' => 100], true);
 
@@ -92,6 +93,11 @@ final class MapAndMilitaryTest extends TestCase
             [':q' => $firstNeighbor->q, ':r' => $firstNeighbor->r],
         );
 
+        // Test cancelling an active march returns troops cleanly
+        $cancelMarch = $c->military->dispatchAttack($att['user_id'], $att['settlement_id'], (int) $defTile['mpti_id'], ['swordsmen' => 5], $clock, $epoch);
+        $cancelled = $c->military->cancelAttackMarch($att['user_id'], $cancelMarch['march_id']);
+        self::assertSame(5, $cancelled['returned_units']['swordsmen']);
+
         $march = $c->military->dispatchAttack($att['user_id'], $att['settlement_id'], (int) $defTile['mpti_id'], ['swordsmen' => 15], $clock, $epoch);
         $reports = $c->military->resolveDueAttacks($clock, $march['arrive_at'] + 10);
         self::assertCount(1, $reports);
@@ -107,12 +113,48 @@ final class MapAndMilitaryTest extends TestCase
         self::assertSame(0, (int) $infAfter['cnt']);
     }
 
+    public function testTimedOutpostExpansionAndRulerCancel(): void
+    {
+        $epoch = 1767225600;
+        $c = TestHarness::boot(36, $epoch);
+
+        $p = $c->auth->register('pioneer_king', 'SecurePass123!', '10.10.0.9', null, false, 'en', $epoch);
+        $cap = $c->db->fetchOne('SELECT mpti_q, mpti_r FROM map_tile WHERE mpti_owner_user_id = :uid', [':uid' => $p['user_id']]);
+        $neighbor = (new HexCoord((int) $cap['mpti_q'], (int) $cap['mpti_r']))->neighbors()[0];
+
+        $c->db->execute(
+            "UPDATE map_tile SET mpti_terrain = 'plains', mpti_owner_user_id = NULL, mpti_tile_role = 'wild' WHERE mpti_q = :q AND mpti_r = :r",
+            [':q' => $neighbor->q, ':r' => $neighbor->r],
+        );
+        $target = $c->db->fetchOne('SELECT mpti_id FROM map_tile WHERE mpti_q = :q AND mpti_r = :r', [':q' => $neighbor->q, ':r' => $neighbor->r]);
+
+        // Start timed outpost expansion (10m travel + 4h build)
+        $task = $c->territory->startOutpostExpansion($p['user_id'], (int) $target['mpti_id'], 'outpost', $epoch);
+        self::assertSame(600, $task['travel_seconds']);
+        self::assertSame(14400, $task['build_seconds']);
+
+        // Cancel frees ruler; re-starting and advancing time claims the outpost
+        $c->territory->cancelRulerTask($p['user_id'], $task['task_id'], $epoch + 10);
+        $task2 = $c->territory->startOutpostExpansion($p['user_id'], (int) $target['mpti_id'], 'outpost', $epoch + 20);
+        $done = $c->territory->completeDueRulerTasks($task2['finish_at'] + 1);
+        self::assertSame(1, $done);
+
+        $claimed = $c->db->fetchOne('SELECT mpti_owner_user_id, mpti_tile_role FROM map_tile WHERE mpti_id = :tid', [':tid' => (int) $target['mpti_id']]);
+        self::assertSame($p['user_id'], (int) $claimed['mpti_owner_user_id']);
+        self::assertSame('outpost', (string) $claimed['mpti_tile_role']);
+
+        // Second outpost build duration is strictly longer than 4 hours!
+        $dur2 = $c->territory->expansionDurations($p['user_id']);
+        self::assertGreaterThan(14400, $dur2['build_seconds']);
+    }
+
     public function testPermanentGarrisonRequiredForCastleWall(): void
     {
         $epoch = 1767225600;
         $c = TestHarness::boot(36, $epoch);
 
         $p = $c->auth->register('fortress_king', 'SecurePass123!', '10.10.0.4', null, false, 'en', $epoch);
+        $c->db->execute('UPDATE settlement SET setl_population = 120000 WHERE setl_id = :sid', [':sid' => $p['settlement_id']]);
         $c->ledger->creditResources($p['settlement_id'], ['stone' => 5000, 'iron_ingot' => 500, 'gold' => 5000, 'wood' => 5000], true);
         $capTile = $c->db->fetchOne('SELECT setl_tile_id FROM settlement WHERE setl_id = :sid', [':sid' => $p['settlement_id']]);
 

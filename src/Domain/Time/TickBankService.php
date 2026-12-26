@@ -11,10 +11,9 @@ use Everrond\Domain\DomainException;
 /**
  * Manages the Time-Jump / Tick-Bank catch-up currency.
  *
- * - Late starters receive a bounded catch-up tick allowance relative to world age
- *   (allows meaningful catch-up on mature servers without instantly jumping into top 100).
- * - Returning players earn offline catch-up minutes (e.g., 9h per 24h absent, capped)
- *   spendable on construction acceleration or production bursts.
+ * - New players receive a starter reserve plus a bounded late-starter catch-up allowance.
+ * - Players continuously accrue tick minutes passively over real time (~9 hours/day = 22.5 min/hour, capped),
+ *   credited lazily on API interaction and login so the tick bank visibly counts up without relogging.
  */
 final readonly class TickBankService
 {
@@ -26,45 +25,74 @@ final readonly class TickBankService
     public function calculateInitialLateStarterMinutes(int $worldEpochAt, int $now): int
     {
         $cfg = $this->tickBankConfig();
+        $starter = is_int($cfg['starter_minutes'] ?? null) ? $cfg['starter_minutes'] : 60;
         $worldDays = max(0, (int) floor(($now - $worldEpochAt) / 86400));
         $perDay = is_int($cfg['late_starter_minutes_per_world_day'] ?? null) ? $cfg['late_starter_minutes_per_world_day'] : 240;
         $cap = is_int($cfg['late_starter_max_minutes'] ?? null) ? $cfg['late_starter_max_minutes'] : 10080;
 
-        return min($cap, $worldDays * $perDay);
+        return min($cap, $starter + ($worldDays * $perDay));
     }
 
     /**
-     * Grants offline catch-up minutes when a player returns after absence (>= 2 hours).
+     * Continuously accrues tick minutes based on real elapsed time since uspr_last_tick_accrual_at.
+     * Credits at offline_earn_minutes_per_day (default 540 min / 86400s = 1 tick minute per 160 real seconds).
      */
-    public function creditOfflineAbsence(int $userId, int $lastActiveAt, int $now): int
+    public function accrueContinuousTicks(int $userId, int $now): int
     {
-        $absentSeconds = $now - $lastActiveAt;
-        if ($absentSeconds < 7200) {
-            return 0;
-        }
-
         $cfg = $this->tickBankConfig();
         $perDay = is_int($cfg['offline_earn_minutes_per_day'] ?? null) ? $cfg['offline_earn_minutes_per_day'] : 540;
         $maxStored = is_int($cfg['max_stored_minutes'] ?? null) ? $cfg['max_stored_minutes'] : 14400;
+        $secondsPerTickMinute = max(1, (int) floor(86400 / max(1, $perDay))); // 160s = 1 tick min
 
-        $earned = (int) floor(($absentSeconds / 86400.0) * $perDay);
-        if ($earned <= 0) {
+        $profile = $this->db->fetchOne(
+            'SELECT uspr_tick_minutes, uspr_last_tick_accrual_at, uspr_updated_at FROM user_profile WHERE uspr_user_id = :uid',
+            [':uid' => $userId],
+        );
+        if ($profile === null) {
             return 0;
         }
 
-        $profile = $this->db->fetchOne('SELECT uspr_tick_minutes FROM user_profile WHERE uspr_user_id = :uid', [':uid' => $userId]);
-        $current = $profile !== null ? (int) $profile['uspr_tick_minutes'] : 0;
+        $lastAccrual = (int) $profile['uspr_last_tick_accrual_at'];
+        if ($lastAccrual <= 0) {
+            $lastAccrual = (int) $profile['uspr_updated_at'];
+            if ($lastAccrual <= 0 || $lastAccrual > $now) {
+                $this->db->execute(
+                    'UPDATE user_profile SET uspr_last_tick_accrual_at = :now WHERE uspr_user_id = :uid',
+                    [':now' => $now, ':uid' => $userId],
+                );
+                return 0;
+            }
+        }
+
+        $elapsed = $now - $lastAccrual;
+        if ($elapsed < $secondsPerTickMinute) {
+            return 0;
+        }
+
+        $earned = (int) floor($elapsed / $secondsPerTickMinute);
+        $consumedSeconds = $earned * $secondsPerTickMinute;
+        $newAnchor = $lastAccrual + $consumedSeconds;
+
+        $current = (int) $profile['uspr_tick_minutes'];
         $updated = min($maxStored, $current + $earned);
         $actualAdded = $updated - $current;
 
-        if ($actualAdded > 0) {
-            $this->db->execute(
-                'UPDATE user_profile SET uspr_tick_minutes = :mins, uspr_updated_at = :now WHERE uspr_user_id = :uid',
-                [':mins' => $updated, ':now' => $now, ':uid' => $userId],
-            );
-        }
+        $this->db->execute(
+            'UPDATE user_profile
+             SET uspr_tick_minutes = :mins, uspr_last_tick_accrual_at = :anchor, uspr_updated_at = :now
+             WHERE uspr_user_id = :uid',
+            [':mins' => $updated, ':anchor' => $newAnchor, ':now' => $now, ':uid' => $userId],
+        );
 
         return $actualAdded;
+    }
+
+    /**
+     * Backward-compatible wrapper called on login / absence return.
+     */
+    public function creditOfflineAbsence(int $userId, int $lastActiveAt, int $now): int
+    {
+        return $this->accrueContinuousTicks($userId, $now);
     }
 
     /**
@@ -77,6 +105,8 @@ final readonly class TickBankService
         if ($minutesToSpend <= 0) {
             throw new DomainException('Tick minutes to spend must be positive.', 'invalid_tick_minutes', 400);
         }
+
+        $this->accrueContinuousTicks($userId, $now);
 
         return $this->db->transaction(function () use ($userId, $minutesToSpend, $now): int {
             $profile = $this->db->fetchOne(

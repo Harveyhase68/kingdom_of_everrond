@@ -104,6 +104,13 @@ final readonly class SocialController
         return Response::json(['ok' => true, 'data' => $res]);
     }
 
+    public function cancelRulerActivity(Request $req): Response
+    {
+        $user = $this->c->auth->authenticateToken($req->bearerToken());
+        $this->c->territory->cancelRulerTask((int) $user['usac_id'], $req->paramInt('id'));
+        return Response::json(['ok' => true, 'data' => ['cancelled' => true]]);
+    }
+
     public function advanceQuest(Request $req): Response
     {
         $user = $this->c->auth->authenticateToken($req->bearerToken());

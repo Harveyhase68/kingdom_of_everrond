@@ -9,8 +9,9 @@ use Everrond\Database\Connection;
 use Everrond\Domain\DomainException;
 
 /**
- * Manages hex territory ownership, adjacent expansion, research-gated tile caps,
- * outermost-only outpost conquest, surrounded-capital immunity, and map stealth visibility.
+ * Manages hex territory ownership, timed adjacent outpost expansion (ruler travel + build time),
+ * research-gated tile caps, outermost-only outpost conquest, surrounded-capital immunity,
+ * cancelable ruler tasks, and enriched map viewport data with tooltip metadata & stealth.
  */
 final readonly class TerritoryService
 {
@@ -49,7 +50,248 @@ final readonly class TerritoryService
     }
 
     /**
-     * Claims an adjacent unoccupied passable hex tile as an Outpost (or secondary City).
+     * Computes travel duration (10 min default) and progressive outpost build duration
+     * (4 hours for 1st outpost, growing progressively for 2nd, 3rd, ...).
+     *
+     * @return array{travel_seconds: int, build_seconds: int, total_seconds: int}
+     */
+    public function expansionDurations(int $userId): array
+    {
+        $expCfg = $this->rules->section('expansion');
+        $travelSec = is_int($expCfg['travel_seconds'] ?? null) ? $expCfg['travel_seconds'] : 600;
+        $baseBuildSec = is_int($expCfg['base_build_seconds'] ?? null) ? $expCfg['base_build_seconds'] : 14400;
+        $growth = is_numeric($expCfg['build_time_growth'] ?? null) ? (float) $expCfg['build_time_growth'] : 1.65;
+
+        // Existing outposts count (excluding capital) determines progressive build duration
+        $existingOutposts = max(0, $this->ownedTileCount($userId) - 1);
+        $buildSec = (int) round($baseBuildSec * ($growth ** $existingOutposts));
+
+        return [
+            'travel_seconds' => $travelSec,
+            'build_seconds' => $buildSec,
+            'total_seconds' => $travelSec + $buildSec,
+        ];
+    }
+
+    /**
+     * Starts a timed adjacent Outpost expansion:
+     * 1. Ruler travels to the adjacent hex (~10 minutes).
+     * 2. Outpost is constructed (4 hours for 1st outpost, scaling longer for subsequent outposts).
+     * 3. Upon completion, the tile becomes owned and the ruler is free to move again.
+     *
+     * @return array{task_id: int, tile_id: int, role: string, started_at: int, travel_until: int, finish_at: int, travel_seconds: int, build_seconds: int}
+     */
+    public function startOutpostExpansion(int $userId, int $tileId, string $role = 'outpost', ?int $now = null): array
+    {
+        if (!in_array($role, ['outpost', 'city'], true)) {
+            throw new DomainException('Invalid tile role requested.', 'invalid_tile_role', 400);
+        }
+
+        $now ??= time();
+        $this->completeDueRulerTasks($now);
+
+        return $this->db->transaction(function () use ($userId, $tileId, $role, $now): array {
+            $busy = $this->db->fetchOne(
+                "SELECT rtask_id FROM ruler_task WHERE rtask_user_id = :uid AND rtask_status = 'active' LIMIT 1",
+                [':uid' => $userId],
+            );
+            if ($busy !== null) {
+                throw new DomainException('Your ruler is already busy with another task. Wait for completion or cancel it first.', 'ruler_busy', 409);
+            }
+
+            $tile = $this->db->fetchOne(
+                'SELECT * FROM map_tile WHERE mpti_id = :tid' . $this->db->forUpdateSuffix(),
+                [':tid' => $tileId],
+            );
+            if ($tile === null) {
+                throw new DomainException('Tile not found.', 'tile_not_found', 404);
+            }
+            if ($tile['mpti_owner_user_id'] !== null) {
+                throw new DomainException('Tile is already owned.', 'tile_already_owned', 409);
+            }
+            if (in_array((string) $tile['mpti_terrain'], ['sea', 'border_mountain'], true)) {
+                throw new DomainException('This terrain cannot be settled.', 'terrain_impassable', 400);
+            }
+
+            // Ensure no other active expansion task already targets this exact tile
+            $contested = $this->db->fetchOne(
+                "SELECT rtask_id FROM ruler_task WHERE rtask_target_tile_id = :tid AND rtask_task_type = 'expand_outpost' AND rtask_status = 'active' LIMIT 1",
+                [':tid' => $tileId],
+            );
+            if ($contested !== null) {
+                throw new DomainException('Another expedition is already establishing an outpost on this tile.', 'tile_expansion_pending', 409);
+            }
+
+            if ($this->ownedTileCount($userId) >= $this->maxAllowedTiles($userId)) {
+                throw new DomainException('Expansion limit reached. Upgrade Expansion Charter research first.', 'expansion_cap_reached', 400);
+            }
+
+            if (!$this->isAdjacentToOwner($userId, (int) $tile['mpti_q'], (int) $tile['mpti_r'])) {
+                throw new DomainException('Outposts must be directly connected to your empire.', 'tile_not_adjacent', 400);
+            }
+
+            $durations = $this->expansionDurations($userId);
+            $travelUntil = $now + $durations['travel_seconds'];
+            $finishAt = $now + $durations['total_seconds'];
+
+            $this->db->execute(
+                "INSERT INTO ruler_task (
+                    rtask_user_id, rtask_task_type, rtask_target_tile_id, rtask_payload_json,
+                    rtask_started_at, rtask_travel_until, rtask_finish_at, rtask_status
+                 ) VALUES (
+                    :uid, 'expand_outpost', :tid, :payload,
+                    :start, :travel, :finish, 'active'
+                 )",
+                [
+                    ':uid' => $userId,
+                    ':tid' => $tileId,
+                    ':payload' => json_encode([
+                        'role' => $role,
+                        'q' => (int) $tile['mpti_q'],
+                        'r' => (int) $tile['mpti_r'],
+                    ], JSON_THROW_ON_ERROR),
+                    ':start' => $now,
+                    ':travel' => $travelUntil,
+                    ':finish' => $finishAt,
+                ],
+            );
+            $taskId = $this->db->lastInsertId();
+
+            $this->db->execute(
+                "UPDATE user_profile
+                 SET uspr_ruler_activity = 'expand_outpost', uspr_ruler_activity_until = :fin, uspr_updated_at = :now
+                 WHERE uspr_user_id = :uid",
+                [':fin' => $finishAt, ':now' => $now, ':uid' => $userId],
+            );
+
+            return [
+                'task_id' => $taskId,
+                'tile_id' => $tileId,
+                'role' => $role,
+                'started_at' => $now,
+                'travel_until' => $travelUntil,
+                'finish_at' => $finishAt,
+                'travel_seconds' => $durations['travel_seconds'],
+                'build_seconds' => $durations['build_seconds'],
+            ];
+        });
+    }
+
+    /**
+     * Completes all due ruler tasks (outpost claims, church visits, legendary smith visits, travel)
+     * and frees the ruler to move again.
+     */
+    public function completeDueRulerTasks(?int $upTo = null): int
+    {
+        $now = $upTo ?? time();
+        $due = $this->db->fetchAll(
+            "SELECT * FROM ruler_task WHERE rtask_status = 'active' AND rtask_finish_at <= :ts ORDER BY rtask_finish_at ASC, rtask_id ASC",
+            [':ts' => $now],
+        );
+
+        $completed = 0;
+        foreach ($due as $task) {
+            $this->db->transaction(function () use ($task, $now, &$completed): void {
+                $taskId = (int) $task['rtask_id'];
+                $userId = (int) $task['rtask_user_id'];
+                $type = (string) $task['rtask_task_type'];
+
+                $fresh = $this->db->fetchOne(
+                    'SELECT rtask_status FROM ruler_task WHERE rtask_id = :id' . $this->db->forUpdateSuffix(),
+                    [':id' => $taskId],
+                );
+                if ($fresh === null || (string) $fresh['rtask_status'] !== 'active') {
+                    return;
+                }
+
+                if ($type === 'expand_outpost' && $task['rtask_target_tile_id'] !== null) {
+                    $tileId = (int) $task['rtask_target_tile_id'];
+                    $payload = json_decode((string) $task['rtask_payload_json'], true);
+                    $role = is_array($payload) && is_string($payload['role'] ?? null) ? $payload['role'] : 'outpost';
+
+                    $tile = $this->db->fetchOne('SELECT mpti_owner_user_id FROM map_tile WHERE mpti_id = :tid', [':tid' => $tileId]);
+                    if ($tile !== null && $tile['mpti_owner_user_id'] === null && $this->ownedTileCount($userId) < $this->maxAllowedTiles($userId)) {
+                        $this->db->execute(
+                            'UPDATE map_tile SET mpti_owner_user_id = :uid, mpti_tile_role = :role, mpti_claimed_at = :now WHERE mpti_id = :tid',
+                            [':uid' => $userId, ':role' => $role, ':now' => (int) $task['rtask_finish_at'], ':tid' => $tileId],
+                        );
+                        $this->db->execute(
+                            'UPDATE user_profile SET uspr_ruler_tile_id = :tid WHERE uspr_user_id = :uid',
+                            [':tid' => $tileId, ':uid' => $userId],
+                        );
+                    }
+                } elseif ($type === 'move_ruler' && $task['rtask_target_tile_id'] !== null) {
+                    $this->db->execute(
+                        'UPDATE user_profile SET uspr_ruler_tile_id = :tid WHERE uspr_user_id = :uid',
+                        [':tid' => (int) $task['rtask_target_tile_id'], ':uid' => $userId],
+                    );
+                }
+
+                $this->db->execute("UPDATE ruler_task SET rtask_status = 'completed' WHERE rtask_id = :id", [':id' => $taskId]);
+                $this->db->execute('UPDATE user_profile SET uspr_updated_at = :now WHERE uspr_user_id = :uid', [':now' => $now, ':uid' => $userId]);
+                $completed++;
+            });
+        }
+
+        return $completed;
+    }
+
+    /**
+     * Cancels an active ruler task immediately, freeing the ruler.
+     */
+    public function cancelRulerTask(int $userId, int $taskId, ?int $now = null): void
+    {
+        $now ??= time();
+        $this->db->transaction(function () use ($userId, $taskId, $now): void {
+            $task = $this->db->fetchOne(
+                "SELECT rtask_id FROM ruler_task WHERE rtask_id = :id AND rtask_user_id = :uid AND rtask_status = 'active'" . $this->db->forUpdateSuffix(),
+                [':id' => $taskId, ':uid' => $userId],
+            );
+            if ($task === null) {
+                throw new DomainException('Active ruler task not found.', 'ruler_task_not_found', 404);
+            }
+
+            $this->db->execute("UPDATE ruler_task SET rtask_status = 'cancelled' WHERE rtask_id = :id", [':id' => $taskId]);
+            $this->db->execute(
+                'UPDATE user_profile SET uspr_ruler_activity = NULL, uspr_ruler_activity_until = NULL, uspr_updated_at = :now WHERE uspr_user_id = :uid',
+                [':now' => $now, ':uid' => $userId],
+            );
+        });
+    }
+
+    /**
+     * Returns active ruler tasks for a player (for the bottom-right Ruler Status HUD).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function listActiveRulerTasks(int $userId, ?int $now = null): array
+    {
+        $now ??= time();
+        $this->completeDueRulerTasks($now);
+
+        $rows = $this->db->fetchAll(
+            "SELECT * FROM ruler_task WHERE rtask_user_id = :uid AND rtask_status = 'active' ORDER BY rtask_finish_at ASC",
+            [':uid' => $userId],
+        );
+
+        $out = [];
+        foreach ($rows as $row) {
+            $payload = json_decode((string) $row['rtask_payload_json'], true);
+            $out[] = [
+                'id' => (int) $row['rtask_id'],
+                'task_type' => (string) $row['rtask_task_type'],
+                'target_tile_id' => $row['rtask_target_tile_id'] !== null ? (int) $row['rtask_target_tile_id'] : null,
+                'payload' => is_array($payload) ? $payload : [],
+                'started_at' => (int) $row['rtask_started_at'],
+                'travel_until' => (int) $row['rtask_travel_until'],
+                'finish_at' => (int) $row['rtask_finish_at'],
+            ];
+        }
+        return $out;
+    }
+
+    /**
+     * Instantly claims an adjacent unoccupied passable hex tile (used by tests & balance simulator).
      *
      * @return array<string, mixed>
      */
@@ -142,8 +384,6 @@ final readonly class TerritoryService
     /**
      * Enforces the Outermost-Only Outpost Conquest Rule:
      * An enemy cannot conquer an inner outpost sandwiched between other owned tiles of the defender.
-     * An outpost is outermost iff it has at least one non-friendly passable neighbor AND does NOT
-     * sit between any opposite pair of the defender's own tiles (so a chain A - B - C protects B).
      */
     public function isOutermostOutpost(int $tileId): bool
     {
@@ -154,7 +394,7 @@ final readonly class TerritoryService
 
         $ownerId = (int) $tile['mpti_owner_user_id'];
         $coord = new HexCoord((int) $tile['mpti_q'], (int) $tile['mpti_r']);
-        $neighbors = $coord->neighbors(); // 6 directions; opposite of i is (i + 3) % 6
+        $neighbors = $coord->neighbors();
 
         $ownedMask = [];
         $hasExposedSide = false;
@@ -177,7 +417,6 @@ final readonly class TerritoryService
             return false;
         }
 
-        // Check opposite pairs: if sandwiched between 2 owned tiles on opposite hex axes, it is an interior outpost
         for ($i = 0; $i < 3; $i++) {
             if (($ownedMask[$i] ?? false) && ($ownedMask[$i + 3] ?? false)) {
                 return false;
@@ -188,13 +427,16 @@ final readonly class TerritoryService
     }
 
     /**
-     * Returns public viewport hexes for the interactive map.
-     * Enforces stealth: mines, farms, fisheries, and forestry are never exposed to other players.
+     * Returns public viewport hexes for the interactive horizontal odd-r map.
+     * Enforces stealth (hides mines/farms/fisheries), computes `can_claim_adjacent` per tile,
+     * and includes rich hover tooltip metadata (username, score, rank, avatar media ID, capital coords, faction tag).
      *
      * @return list<array<string, mixed>>
      */
     public function getViewport(int $viewerUserId, int $minQ, int $maxQ, int $minR, int $maxR): array
     {
+        $this->completeDueRulerTasks();
+
         $maxSpan = 45;
         if (($maxQ - $minQ) > $maxSpan) {
             $maxQ = $minQ + $maxSpan;
@@ -203,14 +445,41 @@ final readonly class TerritoryService
             $maxR = $minR + $maxSpan;
         }
 
+        // Precompute exact set of coordinates adjacent to viewer's territory for instant UI gating
+        $viewerTiles = $this->db->fetchAll(
+            'SELECT mpti_q, mpti_r FROM map_tile WHERE mpti_owner_user_id = :uid',
+            [':uid' => $viewerUserId],
+        );
+        $adjacentKeys = [];
+        foreach ($viewerTiles as $vt) {
+            $c = new HexCoord((int) $vt['mpti_q'], (int) $vt['mpti_r']);
+            foreach ($c->neighbors() as $n) {
+                $adjacentKeys[$n->key()] = true;
+            }
+        }
+
         $rows = $this->db->fetchAll(
-            'SELECT t.*, u.usac_username, s.setl_name, s.setl_is_capital
+            "SELECT t.*,
+                    u.usac_username,
+                    p.uspr_score,
+                    p.uspr_rank_key,
+                    p.uspr_avatar_media_id,
+                    s.setl_name,
+                    s.setl_is_capital,
+                    cap_t.mpti_q AS cap_q,
+                    cap_t.mpti_r AS cap_r,
+                    f.fact_tag
              FROM map_tile t
              LEFT JOIN user_account u ON u.usac_id = t.mpti_owner_user_id
+             LEFT JOIN user_profile p ON p.uspr_user_id = t.mpti_owner_user_id
              LEFT JOIN settlement s ON s.setl_id = t.mpti_settlement_id
+             LEFT JOIN settlement cap_s ON cap_s.setl_user_id = t.mpti_owner_user_id AND cap_s.setl_is_capital = 1
+             LEFT JOIN map_tile cap_t ON cap_t.mpti_id = cap_s.setl_tile_id
+             LEFT JOIN faction_member fm ON fm.fcmb_user_id = t.mpti_owner_user_id AND fm.fcmb_status = 'active'
+             LEFT JOIN faction f ON f.fact_id = fm.fcmb_faction_id
              WHERE t.mpti_q BETWEEN :min_q AND :max_q
                AND t.mpti_r BETWEEN :min_r AND :max_r
-             ORDER BY t.mpti_r ASC, t.mpti_q ASC',
+             ORDER BY t.mpti_r ASC, t.mpti_q ASC",
             [
                 ':min_q' => $minQ,
                 ':max_q' => $maxQ,
@@ -221,29 +490,42 @@ final readonly class TerritoryService
 
         $result = [];
         foreach ($rows as $row) {
+            $q = (int) $row['mpti_q'];
+            $r = (int) $row['mpti_r'];
+            $terrain = (string) $row['mpti_terrain'];
             $ownerId = $row['mpti_owner_user_id'] !== null ? (int) $row['mpti_owner_user_id'] : null;
             $isOwn = $ownerId === $viewerUserId;
             $role = (string) $row['mpti_tile_role'];
 
+            $canClaimAdjacent = $ownerId === null
+                && !in_array($terrain, ['sea', 'border_mountain'], true)
+                && isset($adjacentKeys[$q . ':' . $r]);
+
             $result[] = [
                 'id' => (int) $row['mpti_id'],
-                'q' => (int) $row['mpti_q'],
-                'r' => (int) $row['mpti_r'],
-                'terrain' => (string) $row['mpti_terrain'],
+                'q' => $q,
+                'r' => $r,
+                'terrain' => $terrain,
                 'has_river' => ((int) $row['mpti_has_river']) === 1,
                 'is_coastal' => ((int) $row['mpti_is_coastal']) === 1,
                 'fertility' => (int) $row['mpti_fertility'],
                 'forest_density' => (int) $row['mpti_forest_density'],
                 'water_access' => (int) $row['mpti_water_access'],
-                // Rare ore visibility: players see ore on wild or own tiles; enemy extraction structures stay hidden
                 'ore_type' => $row['mpti_ore_type'],
                 'ore_richness' => (int) $row['mpti_ore_richness'],
                 'owner_user_id' => $ownerId,
                 'owner_username' => $row['usac_username'],
-                'tile_role' => $role, // 'wild', 'city', 'outpost' (never exposes mines/fields/fisheries)
+                'owner_score' => $row['uspr_score'] !== null ? (int) $row['uspr_score'] : null,
+                'owner_rank' => $row['uspr_rank_key'],
+                'owner_avatar_media_id' => $row['uspr_avatar_media_id'] !== null ? (int) $row['uspr_avatar_media_id'] : null,
+                'owner_capital_q' => $row['cap_q'] !== null ? (int) $row['cap_q'] : null,
+                'owner_capital_r' => $row['cap_r'] !== null ? (int) $row['cap_r'] : null,
+                'owner_faction_tag' => $row['fact_tag'],
+                'tile_role' => $role,
                 'settlement_name' => $role === 'city' ? $row['setl_name'] : null,
                 'is_capital' => ((int) ($row['setl_is_capital'] ?? 0)) === 1,
                 'is_own' => $isOwn,
+                'can_claim_adjacent' => $canClaimAdjacent,
             ];
         }
 
@@ -272,7 +554,7 @@ final readonly class TerritoryService
         $hasRiver = false;
 
         foreach ($tiles as $idx => $t) {
-            $weight = $idx === 0 ? 1.0 : 0.25; // Each conquered/claimed outpost meaningfully expands resource output
+            $weight = $idx === 0 ? 1.0 : 0.25;
             $fert += ((int) $t['mpti_fertility'] / 100.0) * $weight;
             $water += ((int) $t['mpti_water_access'] / 100.0) * $weight;
             $forest += ((int) $t['mpti_forest_density'] / 100.0) * $weight;

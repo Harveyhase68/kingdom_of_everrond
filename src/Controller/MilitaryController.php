@@ -73,6 +73,13 @@ final readonly class MilitaryController
         return Response::json(['ok' => true, 'data' => $res], 201);
     }
 
+    public function cancelMarch(Request $req): Response
+    {
+        $user = $this->c->auth->authenticateToken($req->bearerToken());
+        $res = $this->c->military->cancelAttackMarch((int) $user['usac_id'], $req->paramInt('id'));
+        return Response::json(['ok' => true, 'data' => $res]);
+    }
+
     public function reports(Request $req): Response
     {
         $user = $this->c->auth->authenticateToken($req->bearerToken());

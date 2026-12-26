@@ -28,10 +28,12 @@ $clock = $container->worldClock();
 
 $reports = $container->military->resolveDueAttacks($clock, $now);
 $researchDone = $container->research->completeDueResearch($now);
+$rulerDone = $container->territory->completeDueRulerTasks($now);
 $db->execute('UPDATE world_state SET wrst_last_cron_at = :now WHERE wrst_id = 1', [':now' => $now]);
 
 echo json_encode([
     'timestamp' => $now,
     'attacks_resolved' => count($reports),
     'research_completed' => $researchDone,
+    'ruler_tasks_completed' => $rulerDone,
 ], JSON_THROW_ON_ERROR) . PHP_EOL;

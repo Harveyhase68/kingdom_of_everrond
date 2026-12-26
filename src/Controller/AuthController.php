@@ -52,11 +52,24 @@ final readonly class AuthController
     {
         $user = $this->c->auth->authenticateToken($req->bearerToken());
         $uid = (int) $user['usac_id'];
+        $now = time();
+
+        $this->c->tickBank->accrueContinuousTicks($uid, $now);
+        $this->c->territory->completeDueRulerTasks($now);
+
         $profile = $this->c->db->fetchOne('SELECT * FROM user_profile WHERE uspr_user_id = :uid', [':uid' => $uid]);
         $settlements = $this->c->db->fetchAll(
-            'SELECT setl_id, setl_name, setl_is_capital, setl_tile_id FROM settlement WHERE setl_user_id = :uid ORDER BY setl_is_capital DESC, setl_id ASC',
+            'SELECT s.setl_id, s.setl_name, s.setl_is_capital, s.setl_tile_id, t.mpti_q, t.mpti_r
+             FROM settlement s
+             INNER JOIN map_tile t ON t.mpti_id = s.setl_tile_id
+             WHERE s.setl_user_id = :uid
+             ORDER BY s.setl_is_capital DESC, s.setl_id ASC',
             [':uid' => $uid],
         );
+
+        $rulerTasks = $this->c->territory->listActiveRulerTasks($uid, $now);
+        $activeMarches = $this->c->military->listActiveMarches($uid);
+        $expansionInfo = $this->c->territory->expansionDurations($uid);
 
         return Response::json([
             'ok' => true,
@@ -65,8 +78,12 @@ final readonly class AuthController
                 'username' => (string) $user['usac_username'],
                 'role' => (string) $user['usac_role'],
                 'email' => $user['usac_email'],
+                'server_time' => $now,
                 'profile' => $profile,
                 'settlements' => $settlements,
+                'ruler_tasks' => $rulerTasks,
+                'active_marches' => $activeMarches,
+                'next_expansion_durations' => $expansionInfo,
             ],
         ]);
     }

@@ -9,6 +9,8 @@ use Everrond\Config\GameRules;
 /**
  * Computes settlement happiness (0..100) and gradual population growth/immigration
  * with a depopulation protection floor so casual players never lose their settlement while offline.
+ *
+ * Citizens only begin arriving once at least one House (level >= 1) has been built.
  */
 final readonly class PopulationService
 {
@@ -16,9 +18,12 @@ final readonly class PopulationService
 
     public function housingCapacity(int $houseLevel): int
     {
+        if ($houseLevel <= 0) {
+            return 0;
+        }
         $buildings = $this->rules->mapSection('buildings');
-        $perLvl = is_int($buildings['house']['housing_per_level'] ?? null) ? $buildings['house']['housing_per_level'] : 120;
-        return max(100, $houseLevel * $perLvl);
+        $perLvl = is_int($buildings['house']['housing_per_level'] ?? null) ? $buildings['house']['housing_per_level'] : 150;
+        return $houseLevel * $perLvl;
     }
 
     /**
@@ -93,6 +98,9 @@ final readonly class PopulationService
         if ($hours <= 0.0) {
             return $currentPopulation;
         }
+        if ($housingCapacity <= 0) {
+            return $currentPopulation;
+        }
 
         $popCfg = $this->rules->section('population');
         $floor = is_numeric($popCfg['depopulation_floor'] ?? null) ? (float) $popCfg['depopulation_floor'] : 30.0;
@@ -100,21 +108,22 @@ final readonly class PopulationService
         $rankBonus = $this->rankPopulationBonus($rankKey);
         $techBonus = min(0.40, max(0, $techTotalLevel - 1) * 0.03);
 
-        // Net hourly rate based on happiness (neutral at 45, strong growth above 65, slow decline below 40)
+        // Net hourly rate based on happiness (brisk early settlement immigration once first house exists)
         if ($happiness >= 45) {
-            $baseHourlyRate = (($happiness - 45) / 55.0) * 0.025; // up to ~2.5% per hour when booming
+            $earlySettlementBoost = $currentPopulation < 40.0 ? 0.14 : 0.04;
+            $baseHourlyRate = (($happiness - 45) / 55.0) * $earlySettlementBoost;
             $effectiveRate = $baseHourlyRate * (1.0 + $rankBonus + $techBonus);
             $headroom = max(0.0, $housingCapacity - $currentPopulation);
-            // Logistic approach toward housing capacity (gradual word-of-mouth + birthrate)
             $growth = $headroom * (1.0 - exp(-$effectiveRate * $hours));
             return min((float) $housingCapacity, $currentPopulation + $growth);
         }
 
-        // Gentle emigration if very unhappy, strictly protected by depopulation floor
+        // Gentle emigration if very unhappy, strictly protected by depopulation floor (once reached)
+        $activeFloor = min($floor, $currentPopulation);
         $declineRate = ((45 - $happiness) / 45.0) * 0.012;
-        $remainingAboveFloor = max(0.0, $currentPopulation - $floor);
-        $nextPop = $floor + ($remainingAboveFloor * exp(-$declineRate * $hours));
-        return max($floor, $nextPop);
+        $remainingAboveFloor = max(0.0, $currentPopulation - $activeFloor);
+        $nextPop = $activeFloor + ($remainingAboveFloor * exp(-$declineRate * $hours));
+        return max($activeFloor, $nextPop);
     }
 
     public function resolveRankKey(int $score): string

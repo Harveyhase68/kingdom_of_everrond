@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS user_profile (
     uspr_score BIGINT NOT NULL DEFAULT 0,
     uspr_prestige BIGINT NOT NULL DEFAULT 0,
     uspr_tick_minutes BIGINT NOT NULL DEFAULT 0,
+    uspr_last_tick_accrual_at BIGINT NOT NULL DEFAULT 0,
     uspr_avatar_media_id BIGINT NULL,
     uspr_ruler_tile_id BIGINT NULL,
     uspr_ruler_activity VARCHAR(32) NULL,
@@ -462,6 +463,22 @@ CREATE TABLE IF NOT EXISTS ranking_snapshot (
     PRIMARY KEY (rksn_id),
     UNIQUE KEY uq_rksn_user (rksn_user_id),
     KEY idx_rksn_rank (rksn_rank_position)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS ruler_task (
+    rtask_id BIGINT NOT NULL AUTO_INCREMENT,
+    rtask_user_id BIGINT NOT NULL,
+    rtask_task_type VARCHAR(32) NOT NULL,
+    rtask_target_tile_id BIGINT NULL,
+    rtask_payload_json TEXT NOT NULL,
+    rtask_started_at BIGINT NOT NULL,
+    rtask_travel_until BIGINT NOT NULL,
+    rtask_finish_at BIGINT NOT NULL,
+    rtask_status VARCHAR(24) NOT NULL DEFAULT 'active',
+    PRIMARY KEY (rtask_id),
+    KEY idx_rtask_user_status (rtask_user_id, rtask_status),
+    KEY idx_rtask_finish (rtask_finish_at),
+    CONSTRAINT fk_rtask_user FOREIGN KEY (rtask_user_id) REFERENCES user_account (usac_id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 SET FOREIGN_KEY_CHECKS = 1;

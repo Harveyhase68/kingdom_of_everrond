@@ -20,29 +20,35 @@
       "tornado": { "weight": 1,  "crop_mult": 0.35, "water_mult": 0.90, "build_mult": 0.50, "march_mult": 0.60, "damage_chance": 0.10 }
     },
     "tick_bank": {
+      "starter_minutes": 60,
       "offline_earn_minutes_per_day": 540,
       "max_stored_minutes": 14400,
       "late_starter_minutes_per_world_day": 240,
       "late_starter_max_minutes": 10080
     }
   },
+  "expansion": {
+    "travel_seconds": 600,
+    "base_build_seconds": 14400,
+    "build_time_growth": 1.65
+  },
   "resources": {
-    "grain":       { "tier": "raw",      "base_price": 4,   "initial_stock": 250, "base_storage": 1200, "tradable": true,  "food_value": 0 },
-    "water":       { "tier": "raw",      "base_price": 2,   "initial_stock": 250, "base_storage": 1200, "tradable": false, "food_value": 0 },
-    "wood":        { "tier": "raw",      "base_price": 5,   "initial_stock": 300, "base_storage": 1200, "tradable": true,  "food_value": 0 },
-    "stone":       { "tier": "raw",      "base_price": 6,   "initial_stock": 200, "base_storage": 1200, "tradable": true,  "food_value": 0 },
-    "fish":        { "tier": "raw",      "base_price": 7,   "initial_stock": 100, "base_storage": 1000, "tradable": true,  "food_value": 1.0 },
-    "iron_ore":    { "tier": "raw",      "base_price": 10,  "initial_stock": 120, "base_storage": 1000, "tradable": true,  "food_value": 0 },
+    "grain":       { "tier": "raw",      "base_price": 4,   "initial_stock": 400, "base_storage": 1500, "tradable": true,  "food_value": 0 },
+    "water":       { "tier": "raw",      "base_price": 2,   "initial_stock": 400, "base_storage": 1500, "tradable": false, "food_value": 0 },
+    "wood":        { "tier": "raw",      "base_price": 5,   "initial_stock": 600, "base_storage": 1500, "tradable": true,  "food_value": 0 },
+    "stone":       { "tier": "raw",      "base_price": 6,   "initial_stock": 450, "base_storage": 1500, "tradable": true,  "food_value": 0 },
+    "fish":        { "tier": "raw",      "base_price": 7,   "initial_stock": 0,   "base_storage": 1200, "tradable": true,  "food_value": 1.0 },
+    "iron_ore":    { "tier": "raw",      "base_price": 10,  "initial_stock": 0,   "base_storage": 1200, "tradable": true,  "food_value": 0 },
     "copper_ore":  { "tier": "raw",      "base_price": 18,  "initial_stock": 0,   "base_storage": 800,  "tradable": true,  "food_value": 0 },
     "chromium_ore":{ "tier": "raw",      "base_price": 32,  "initial_stock": 0,   "base_storage": 600,  "tradable": true,  "food_value": 0 },
     "gems":        { "tier": "raw",      "base_price": 65,  "initial_stock": 0,   "base_storage": 400,  "tradable": true,  "food_value": 0 },
     "horses":      { "tier": "raw",      "base_price": 45,  "initial_stock": 0,   "base_storage": 400,  "tradable": true,  "food_value": 0 },
-    "bread":       { "tier": "refined",  "base_price": 12,  "initial_stock": 180, "base_storage": 1000, "tradable": true,  "food_value": 1.5 },
-    "iron_ingot":  { "tier": "refined",  "base_price": 24,  "initial_stock": 40,  "base_storage": 800,  "tradable": true,  "food_value": 0 },
-    "swords":      { "tier": "equipment","base_price": 55,  "initial_stock": 10,  "base_storage": 500,  "tradable": true,  "food_value": 0 },
-    "shields":     { "tier": "equipment","base_price": 50,  "initial_stock": 10,  "base_storage": 500,  "tradable": true,  "food_value": 0 },
+    "bread":       { "tier": "refined",  "base_price": 12,  "initial_stock": 250, "base_storage": 1200, "tradable": true,  "food_value": 1.5 },
+    "iron_ingot":  { "tier": "refined",  "base_price": 24,  "initial_stock": 0,   "base_storage": 800,  "tradable": true,  "food_value": 0 },
+    "swords":      { "tier": "equipment","base_price": 55,  "initial_stock": 0,   "base_storage": 500,  "tradable": true,  "food_value": 0 },
+    "shields":     { "tier": "equipment","base_price": 50,  "initial_stock": 0,   "base_storage": 500,  "tradable": true,  "food_value": 0 },
     "armor":       { "tier": "equipment","base_price": 95,  "initial_stock": 0,   "base_storage": 400,  "tradable": true,  "food_value": 0 },
-    "pottery":     { "tier": "luxury",   "base_price": 28,  "initial_stock": 20,  "base_storage": 600,  "tradable": true,  "food_value": 0 },
+    "pottery":     { "tier": "luxury",   "base_price": 28,  "initial_stock": 0,   "base_storage": 600,  "tradable": true,  "food_value": 0 },
     "jewelry":     { "tier": "luxury",   "base_price": 140, "initial_stock": 0,   "base_storage": 300,  "tradable": true,  "food_value": 0 }
   },
   "buildings": {
@@ -52,10 +58,10 @@
       "hidden_from_enemies": false,
       "base_cost": { "wood": 60, "stone": 40, "gold": 25 },
       "cost_growth": 1.38,
-      "base_time_seconds": 300,
-      "time_growth": 1.32,
+      "base_time_seconds": 60,
+      "time_growth": 1.38,
       "upkeep_gold_per_hour": 0.25,
-      "housing_per_level": 120
+      "housing_per_level": 150
     },
     "warehouse": {
       "category": "storage",
@@ -63,19 +69,19 @@
       "hidden_from_enemies": false,
       "base_cost": { "wood": 80, "stone": 60, "gold": 30 },
       "cost_growth": 1.42,
-      "base_time_seconds": 360,
-      "time_growth": 1.34,
+      "base_time_seconds": 90,
+      "time_growth": 1.38,
       "upkeep_gold_per_hour": 0.30,
-      "storage_bonus_per_level": 900
+      "storage_bonus_per_level": 1100
     },
     "vault": {
       "category": "storage",
       "is_extraction": false,
       "hidden_from_enemies": false,
-      "base_cost": { "stone": 120, "iron_ingot": 15, "gold": 60 },
+      "base_cost": { "stone": 120, "iron_ingot": 10, "gold": 60 },
       "cost_growth": 1.48,
-      "base_time_seconds": 480,
-      "time_growth": 1.35,
+      "base_time_seconds": 180,
+      "time_growth": 1.38,
       "upkeep_gold_per_hour": 0.50,
       "vault_capacity_per_level": 1500
     },
@@ -85,10 +91,10 @@
       "hidden_from_enemies": true,
       "base_cost": { "stone": 70, "wood": 30, "gold": 20 },
       "cost_growth": 1.38,
-      "base_time_seconds": 240,
-      "time_growth": 1.30,
+      "base_time_seconds": 60,
+      "time_growth": 1.35,
       "upkeep_gold_per_hour": 0.20,
-      "water_output_per_hour": 45
+      "water_output_per_hour": 65
     },
     "aqueduct": {
       "category": "water",
@@ -96,10 +102,10 @@
       "hidden_from_enemies": false,
       "base_cost": { "stone": 240, "wood": 80, "gold": 140 },
       "cost_growth": 1.50,
-      "base_time_seconds": 900,
-      "time_growth": 1.38,
+      "base_time_seconds": 360,
+      "time_growth": 1.40,
       "upkeep_gold_per_hour": 1.20,
-      "water_output_per_hour": 160
+      "water_output_per_hour": 220
     },
     "church": {
       "category": "civic",
@@ -107,8 +113,8 @@
       "hidden_from_enemies": false,
       "base_cost": { "stone": 110, "wood": 70, "gold": 80 },
       "cost_growth": 1.45,
-      "base_time_seconds": 600,
-      "time_growth": 1.35,
+      "base_time_seconds": 240,
+      "time_growth": 1.38,
       "upkeep_gold_per_hour": 0.60,
       "happiness_per_level": 4.5
     },
@@ -121,11 +127,11 @@
       "workers_per_level": 50,
       "max_pop_share": 0.30,
       "base_wage_gold_per_worker_hour": 0.02,
-      "base_output_per_hour": 36,
+      "base_output_per_hour": 95,
       "base_cost": { "wood": 50, "stone": 20, "gold": 20 },
       "cost_growth": 1.36,
-      "base_time_seconds": 240,
-      "time_growth": 1.30,
+      "base_time_seconds": 75,
+      "time_growth": 1.35,
       "upkeep_gold_per_hour": 0.25
     },
     "forestry": {
@@ -137,11 +143,11 @@
       "workers_per_level": 40,
       "max_pop_share": 0.20,
       "base_wage_gold_per_worker_hour": 0.022,
-      "base_output_per_hour": 32,
+      "base_output_per_hour": 90,
       "base_cost": { "wood": 40, "stone": 25, "gold": 20 },
       "cost_growth": 1.36,
-      "base_time_seconds": 240,
-      "time_growth": 1.30,
+      "base_time_seconds": 75,
+      "time_growth": 1.35,
       "upkeep_gold_per_hour": 0.25
     },
     "quarry": {
@@ -152,11 +158,11 @@
       "workers_per_level": 45,
       "max_pop_share": 0.20,
       "base_wage_gold_per_worker_hour": 0.025,
-      "base_output_per_hour": 26,
+      "base_output_per_hour": 80,
       "base_cost": { "wood": 60, "stone": 30, "gold": 25 },
       "cost_growth": 1.38,
-      "base_time_seconds": 300,
-      "time_growth": 1.32,
+      "base_time_seconds": 90,
+      "time_growth": 1.36,
       "upkeep_gold_per_hour": 0.30
     },
     "fishery": {
@@ -168,11 +174,11 @@
       "workers_per_level": 35,
       "max_pop_share": 0.15,
       "base_wage_gold_per_worker_hour": 0.022,
-      "base_output_per_hour": 24,
+      "base_output_per_hour": 70,
       "base_cost": { "wood": 70, "stone": 20, "gold": 25 },
       "cost_growth": 1.38,
-      "base_time_seconds": 280,
-      "time_growth": 1.32,
+      "base_time_seconds": 90,
+      "time_growth": 1.35,
       "upkeep_gold_per_hour": 0.25
     },
     "iron_mine": {
@@ -183,11 +189,11 @@
       "workers_per_level": 50,
       "max_pop_share": 0.20,
       "base_wage_gold_per_worker_hour": 0.03,
-      "base_output_per_hour": 20,
+      "base_output_per_hour": 60,
       "base_cost": { "wood": 75, "stone": 55, "gold": 35 },
       "cost_growth": 1.40,
-      "base_time_seconds": 360,
-      "time_growth": 1.34,
+      "base_time_seconds": 120,
+      "time_growth": 1.36,
       "upkeep_gold_per_hour": 0.35
     },
     "gold_mine": {
@@ -198,11 +204,11 @@
       "workers_per_level": 40,
       "max_pop_share": 0.15,
       "base_wage_gold_per_worker_hour": 0.035,
-      "base_output_per_hour": 18,
+      "base_output_per_hour": 42,
       "base_cost": { "wood": 120, "stone": 110, "iron_ingot": 10, "gold": 80 },
       "cost_growth": 1.46,
-      "base_time_seconds": 540,
-      "time_growth": 1.36,
+      "base_time_seconds": 240,
+      "time_growth": 1.38,
       "upkeep_gold_per_hour": 0.65
     },
     "rare_mine": {
@@ -213,11 +219,11 @@
       "workers_per_level": 35,
       "max_pop_share": 0.15,
       "base_wage_gold_per_worker_hour": 0.04,
-      "base_output_per_hour": 10,
+      "base_output_per_hour": 30,
       "base_cost": { "wood": 140, "stone": 120, "iron_ingot": 20, "gold": 120 },
       "cost_growth": 1.48,
-      "base_time_seconds": 600,
-      "time_growth": 1.36,
+      "base_time_seconds": 260,
+      "time_growth": 1.38,
       "upkeep_gold_per_hour": 0.85
     },
     "stables": {
@@ -228,11 +234,11 @@
       "workers_per_level": 30,
       "max_pop_share": 0.10,
       "base_wage_gold_per_worker_hour": 0.03,
-      "base_output_per_hour": 4,
+      "base_output_per_hour": 12,
       "base_cost": { "wood": 110, "stone": 60, "grain": 80, "gold": 60 },
       "cost_growth": 1.44,
-      "base_time_seconds": 480,
-      "time_growth": 1.35,
+      "base_time_seconds": 180,
+      "time_growth": 1.36,
       "upkeep_gold_per_hour": 0.60
     },
     "bakery": {
@@ -241,11 +247,11 @@
       "hidden_from_enemies": false,
       "base_cost": { "wood": 65, "stone": 55, "gold": 35 },
       "cost_growth": 1.40,
-      "base_time_seconds": 360,
-      "time_growth": 1.32,
+      "base_time_seconds": 120,
+      "time_growth": 1.35,
       "upkeep_gold_per_hour": 0.30,
       "recipes": {
-        "bake_bread": { "inputs": { "grain": 18, "water": 8 }, "outputs": { "bread": 14 } }
+        "bake_bread": { "inputs": { "grain": 24, "water": 10 }, "outputs": { "bread": 22 } }
       }
     },
     "blacksmith": {
@@ -254,14 +260,14 @@
       "hidden_from_enemies": false,
       "base_cost": { "wood": 90, "stone": 90, "iron_ore": 40, "gold": 60 },
       "cost_growth": 1.44,
-      "base_time_seconds": 480,
-      "time_growth": 1.35,
+      "base_time_seconds": 180,
+      "time_growth": 1.36,
       "upkeep_gold_per_hour": 0.45,
       "recipes": {
-        "smelt_iron":   { "inputs": { "iron_ore": 16, "wood": 8 }, "outputs": { "iron_ingot": 8 } },
-        "forge_swords": { "inputs": { "iron_ingot": 5, "wood": 4 }, "outputs": { "swords": 4 } },
-        "forge_shields":{ "inputs": { "iron_ingot": 4, "wood": 6, "copper_ore": 1 }, "outputs": { "shields": 4 } },
-        "forge_armor":  { "inputs": { "iron_ingot": 7, "chromium_ore": 2 }, "outputs": { "armor": 2 } }
+        "smelt_iron":   { "inputs": { "iron_ore": 20, "wood": 10 }, "outputs": { "iron_ingot": 12 } },
+        "forge_swords": { "inputs": { "iron_ingot": 6, "wood": 5 }, "outputs": { "swords": 6 } },
+        "forge_shields":{ "inputs": { "iron_ingot": 5, "wood": 6, "copper_ore": 1 }, "outputs": { "shields": 6 } },
+        "forge_armor":  { "inputs": { "iron_ingot": 8, "chromium_ore": 2 }, "outputs": { "armor": 3 } }
       }
     },
     "pottery": {
@@ -270,11 +276,11 @@
       "hidden_from_enemies": false,
       "base_cost": { "wood": 70, "stone": 80, "gold": 45 },
       "cost_growth": 1.40,
-      "base_time_seconds": 360,
-      "time_growth": 1.33,
+      "base_time_seconds": 120,
+      "time_growth": 1.35,
       "upkeep_gold_per_hour": 0.35,
       "recipes": {
-        "craft_pottery": { "inputs": { "stone": 10, "wood": 6, "water": 4 }, "outputs": { "pottery": 6 } }
+        "craft_pottery": { "inputs": { "stone": 12, "wood": 8, "water": 4 }, "outputs": { "pottery": 10 } }
       }
     },
     "goldsmith": {
@@ -283,11 +289,11 @@
       "hidden_from_enemies": false,
       "base_cost": { "stone": 130, "iron_ingot": 15, "gold": 150 },
       "cost_growth": 1.48,
-      "base_time_seconds": 600,
-      "time_growth": 1.36,
+      "base_time_seconds": 240,
+      "time_growth": 1.38,
       "upkeep_gold_per_hour": 0.85,
       "recipes": {
-        "craft_jewelry": { "inputs": { "gems": 3, "gold": 25 }, "outputs": { "jewelry": 2 } }
+        "craft_jewelry": { "inputs": { "gems": 3, "gold": 25 }, "outputs": { "jewelry": 3 } }
       }
     },
     "barracks": {
@@ -296,8 +302,8 @@
       "hidden_from_enemies": false,
       "base_cost": { "wood": 100, "stone": 100, "iron_ingot": 10, "gold": 70 },
       "cost_growth": 1.45,
-      "base_time_seconds": 540,
-      "time_growth": 1.35,
+      "base_time_seconds": 180,
+      "time_growth": 1.36,
       "upkeep_gold_per_hour": 0.50
     }
   },
@@ -401,7 +407,7 @@
     "border_expedition": { "name": "Frontier Expedition",    "scope": "player",  "cost": { "bread": 5000, "horses": 100, "swords": 150, "gold": 6000 }, "prestige": 450 }
   },
   "population": {
-    "initial_population": 80,
+    "initial_population": 0,
     "depopulation_floor": 30,
     "bread_per_citizen_hour": 0.06,
     "water_per_citizen_hour": 0.08,

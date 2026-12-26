@@ -291,6 +291,125 @@ th {
   font-weight: 700;
 }
 
+.map-stage {
+  position: relative;
+}
+
+.map-tooltip {
+  position: absolute;
+  pointer-events: none;
+  z-index: 50;
+  min-width: 215px;
+  max-width: 260px;
+  background: var(--bg-header);
+  color: var(--text-light);
+  border: 2px solid var(--accent-gold);
+  border-radius: 8px;
+  padding: 0.6rem 0.75rem;
+  box-shadow: 0 8px 22px rgba(20, 14, 8, 0.42);
+  font-size: 0.84rem;
+}
+
+.map-tooltip-head {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin-bottom: 0.4rem;
+}
+
+.map-tooltip-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+  object-fit: cover;
+  border: 1px solid var(--accent-gold);
+  background: #3a3025;
+  flex-shrink: 0;
+}
+
+.notice-banner {
+  background: #f3e8cf;
+  border: 1px solid #d4b46a;
+  color: #4f3a12;
+  border-radius: 6px;
+  padding: 0.65rem 0.85rem;
+  margin-bottom: 1rem;
+  font-size: 0.92rem;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(25, 18, 12, 0.58);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 900;
+  padding: 1rem;
+}
+
+.modal-card {
+  background: var(--bg-card);
+  border: 2px solid var(--accent-gold);
+  border-radius: 10px;
+  padding: 1.25rem 1.4rem;
+  width: 100%;
+  max-width: 420px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.35);
+}
+
+.ruler-hud {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  width: 320px;
+  max-width: calc(100vw - 2rem);
+  background: var(--bg-header);
+  color: var(--text-light);
+  border: 2px solid var(--accent-gold);
+  border-radius: 9px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  z-index: 450;
+  font-size: 0.86rem;
+  overflow: hidden;
+}
+
+.ruler-hud-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.5rem 0.75rem;
+  background: #201a13;
+  border-bottom: 1px solid rgba(243, 215, 146, 0.25);
+  font-family: 'Cinzel', Georgia, serif;
+  color: #f3d792;
+  font-weight: 700;
+}
+
+.ruler-hud-body {
+  padding: 0.6rem 0.75rem;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.ruler-task-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.ruler-task-row:last-child {
+  border-bottom: none;
+}
+
+.btn-xs {
+  padding: 0.22rem 0.5rem;
+  font-size: 0.76rem;
+}
+
 @media (max-width: 720px) {
   .topbar {
     padding: 0.75rem;
@@ -300,5 +419,10 @@ th {
   }
   .hex-map-canvas {
     height: 340px;
+  }
+  .ruler-hud {
+    right: 0.5rem;
+    bottom: 0.5rem;
+    width: calc(100vw - 1rem);
   }
 }

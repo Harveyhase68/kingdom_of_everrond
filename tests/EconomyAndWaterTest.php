@@ -9,7 +9,7 @@ use PHPUnit\Framework\TestCase;
 
 final class EconomyAndWaterTest extends TestCase
 {
-    public function testLazySimulationWageSliderProcessingAndStoragePause(): void
+    public function testZeroStartPopulationGrowsAfterFirstHouseAndContinuousTickAccrual(): void
     {
         $epoch = 1767225600;
         $c = TestHarness::boot(36, $epoch);
@@ -18,15 +18,29 @@ final class EconomyAndWaterTest extends TestCase
         $p = $c->auth->register('econ_lord', 'SecurePass123!', '192.168.1.10', null, false, 'en', $epoch);
         $sid = $p['settlement_id'];
 
-        // Lower iron mine wage to 50% -> fewer workers staffed
-        $c->buildingQueue->setBuildingWage($p['user_id'], $sid, 'iron_mine', 50);
+        // Before building the first house, population stays 0 and advanced resources start at 0
+        $snap0 = $c->economy->simulateSettlement($sid, $clock, $epoch + 3600);
+        self::assertEquals(0.0, $snap0['population']);
+        self::assertSame(0, $snap0['housing_capacity']);
+        self::assertEquals(0.0, $snap0['resources']['fish']['amount']);
+        self::assertEquals(0.0, $snap0['resources']['iron_ore']['amount']);
+        self::assertEquals(0.0, $snap0['resources']['swords']['amount']);
 
-        // Simulate 12 hours of offline progress
-        $snap = $c->economy->simulateSettlement($sid, $clock, $epoch + 43200);
-        self::assertGreaterThan(0.0, $snap['population']);
-        self::assertGreaterThan(0.0, $snap['resources']['bread']['amount']);
-        self::assertLessThanOrEqual($snap['resources']['grain']['cap'], $snap['resources']['grain']['amount']);
-        self::assertSame(50, $snap['buildings']['iron_mine']['wage_percent']);
+        // Continuous Tick Bank accrued while time passed (starter 60 + 22 min in 1 hour = 82)
+        $prof = $c->db->fetchOne('SELECT uspr_tick_minutes FROM user_profile WHERE uspr_user_id = :uid', [':uid' => $p['user_id']]);
+        self::assertGreaterThan(60, (int) $prof['uspr_tick_minutes']);
+
+        // Build first House -> finishes in 60s -> citizens immigrate and work the lowered-wage iron mine
+        $c->buildingQueue->setBuildingWage($p['user_id'], $sid, 'iron_mine', 50);
+        $c->buildingQueue->enqueueUpgrade($p['user_id'], $sid, 'house', $clock, $epoch + 3600);
+
+        $snap12 = $c->economy->simulateSettlement($sid, $clock, $epoch + 43200);
+        self::assertGreaterThan(20.0, $snap12['population']);
+        self::assertSame(150, $snap12['housing_capacity']);
+        // Iron ore mined is actively smelted into iron ingots by the starter blacksmith
+        $totalIron = $snap12['resources']['iron_ore']['amount'] + $snap12['resources']['iron_ingot']['amount'];
+        self::assertGreaterThan(0.0, $totalIron);
+        self::assertSame(50, $snap12['buildings']['iron_mine']['wage_percent']);
 
         // Non-extraction buildings reject wage slider changes
         $this->expectException(DomainException::class);
@@ -121,7 +135,7 @@ final class EconomyAndWaterTest extends TestCase
             hasGreatIrrigation: false,
             territoryWaterBonus: 0.5,
             hasRiver: false,
-            weatherWaterMult: 0.45, // severe drought
+            weatherWaterMult: 0.45,
             storedWater: 0.0,
         );
         self::assertTrue($eval['rebellion_risk']);
@@ -137,12 +151,10 @@ final class EconomyAndWaterTest extends TestCase
         $epoch = 1767225600;
         $c = TestHarness::boot(36, $epoch);
 
-        // Player joining 100 days after server launch receives capped catch-up minutes
         $late = $c->auth->register('late_hero', 'SecurePass123!', '192.168.1.99', null, false, 'en', $epoch + (100 * 86400));
         $prof = $c->db->fetchOne('SELECT uspr_tick_minutes FROM user_profile WHERE uspr_user_id = :uid', [':uid' => $late['user_id']]);
         self::assertSame(10080, (int) $prof['uspr_tick_minutes']);
 
-        // Spending ticks accelerates production burst
         $burst = $c->economy->applyProductionTickBurst($late['user_id'], $late['settlement_id'], 120, $c->worldClock(), $epoch + (100 * 86400));
         self::assertSame(120, $burst['tick_burst_effective_minutes']);
     }

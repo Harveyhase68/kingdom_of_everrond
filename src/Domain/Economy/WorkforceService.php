@@ -30,6 +30,24 @@ final readonly class WorkforceService
     public function calculate(float $population, array $buildings): array
     {
         $buildingDefs = $this->rules->mapSection('buildings');
+        if ($population < 1.0) {
+            $empty = [];
+            foreach ($buildings as $key => $state) {
+                $def = $buildingDefs[$key] ?? null;
+                if ($def !== null && ((bool) ($def['is_extraction'] ?? false))) {
+                    $workersPerLvl = is_int($def['workers_per_level'] ?? null) ? $def['workers_per_level'] : 40;
+                    $empty[$key] = ['workers' => 0, 'capacity' => max(0, $state['level']) * $workersPerLvl, 'fill_ratio' => 0.0, 'wage_gold_per_hour' => 0.0];
+                }
+            }
+            return [
+                'per_building' => $empty,
+                'total_employed' => 0,
+                'labor_force' => 0,
+                'unemployment_rate' => 0.0,
+                'total_wages_per_hour' => 0.0,
+            ];
+        }
+
         $laborForce = max(1, (int) floor($population * 0.70)); // 70% of citizens are working-age
 
         $perBuilding = [];

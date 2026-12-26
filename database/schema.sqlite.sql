@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS user_profile (
     uspr_score INTEGER NOT NULL DEFAULT 0,
     uspr_prestige INTEGER NOT NULL DEFAULT 0,
     uspr_tick_minutes INTEGER NOT NULL DEFAULT 0,
+    uspr_last_tick_accrual_at INTEGER NOT NULL DEFAULT 0,
     uspr_avatar_media_id INTEGER NULL REFERENCES media_asset (meas_id) ON DELETE SET NULL,
     uspr_ruler_tile_id INTEGER NULL,
     uspr_ruler_activity TEXT NULL,
@@ -365,4 +366,16 @@ CREATE TABLE IF NOT EXISTS ranking_snapshot (
     rksn_territory_count INTEGER NOT NULL,
     rksn_population INTEGER NOT NULL,
     rksn_computed_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ruler_task (
+    rtask_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rtask_user_id INTEGER NOT NULL REFERENCES user_account (usac_id) ON DELETE CASCADE,
+    rtask_task_type TEXT NOT NULL,
+    rtask_target_tile_id INTEGER NULL,
+    rtask_payload_json TEXT NOT NULL,
+    rtask_started_at INTEGER NOT NULL,
+    rtask_travel_until INTEGER NOT NULL,
+    rtask_finish_at INTEGER NOT NULL,
+    rtask_status TEXT NOT NULL DEFAULT 'active'
 );

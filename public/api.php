@@ -72,6 +72,7 @@ $router->add('POST', '/admin/map/shrink', [$map, 'adminShrink']);
 $router->add('POST', '/military/train', [$military, 'train']);
 $router->add('POST', '/military/defense', [$military, 'buildDefense']);
 $router->add('POST', '/military/attack', [$military, 'attack']);
+$router->add('POST', '/military/marches/{id}/cancel', [$military, 'cancelMarch']);
 $router->add('GET', '/military/reports', [$military, 'reports']);
 
 // Market, Sparsocken, Anti-Push Gifting, Offline Traders
@@ -97,6 +98,7 @@ $router->add('POST', '/megaprojects/contribute', [$social, 'contributeMegaprojec
 
 $router->add('GET', '/quests', [$social, 'listQuests']);
 $router->add('POST', '/ruler/activity', [$social, 'startRulerActivity']);
+$router->add('POST', '/ruler/activity/{id}/cancel', [$social, 'cancelRulerActivity']);
 $router->add('POST', '/quests/{id}/advance', [$social, 'advanceQuest']);
 $router->add('POST', '/rewards/claim', [$social, 'claimReward']);
 $router->add('GET', '/rewards/claim/{token}', [$social, 'claimReward']);

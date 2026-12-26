@@ -326,6 +326,79 @@ final readonly class MilitaryService
     }
 
     /**
+     * Cancels an active outgoing attack march before arrival and safely returns troops to origin settlement.
+     *
+     * @return array{march_id: int, returned_units: array<string, int>}
+     */
+    public function cancelAttackMarch(int $userId, int $marchId): array
+    {
+        return $this->db->transaction(function () use ($userId, $marchId): array {
+            $march = $this->db->fetchOne(
+                "SELECT * FROM march_order WHERE mrch_id = :id AND mrch_sender_user_id = :uid AND mrch_status = 'in_transit'" . $this->db->forUpdateSuffix(),
+                [':id' => $marchId, ':uid' => $userId],
+            );
+            if ($march === null) {
+                throw new DomainException('Active outgoing march not found.', 'march_not_found', 404);
+            }
+
+            $payload = json_decode((string) $march['mrch_payload_json'], true);
+            $rawUnits = is_array($payload['units'] ?? null) ? $payload['units'] : [];
+            $originId = (int) $march['mrch_origin_settlement_id'];
+
+            $returned = [];
+            foreach ($rawUnits as $uKey => $qty) {
+                if (!is_string($uKey) || !is_int($qty) || $qty <= 0) {
+                    continue;
+                }
+                $this->db->execute(
+                    'UPDATE settlement_troop SET strp_available = strp_available + :qty WHERE strp_settlement_id = :sid AND strp_unit_key = :ukey',
+                    [':qty' => $qty, ':sid' => $originId, ':ukey' => $uKey],
+                );
+                $returned[$uKey] = $qty;
+            }
+
+            $this->db->execute("UPDATE march_order SET mrch_status = 'cancelled' WHERE mrch_id = :id", [':id' => $marchId]);
+
+            return ['march_id' => $marchId, 'returned_units' => $returned];
+        });
+    }
+
+    /**
+     * Lists active outgoing marches for a player (shown in the Ruler & Activity HUD).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function listActiveMarches(int $userId): array
+    {
+        $rows = $this->db->fetchAll(
+            "SELECT m.*, t.mpti_q, t.mpti_r, u.usac_username AS target_username
+             FROM march_order m
+             LEFT JOIN map_tile t ON t.mpti_id = m.mrch_target_tile_id
+             LEFT JOIN user_account u ON u.usac_id = m.mrch_target_user_id
+             WHERE m.mrch_sender_user_id = :uid AND m.mrch_status = 'in_transit'
+             ORDER BY m.mrch_arrive_at ASC",
+            [':uid' => $userId],
+        );
+
+        $out = [];
+        foreach ($rows as $row) {
+            $payload = json_decode((string) $row['mrch_payload_json'], true);
+            $out[] = [
+                'id' => (int) $row['mrch_id'],
+                'order_type' => (string) $row['mrch_order_type'],
+                'target_tile_id' => (int) $row['mrch_target_tile_id'],
+                'target_q' => $row['mpti_q'] !== null ? (int) $row['mpti_q'] : null,
+                'target_r' => $row['mpti_r'] !== null ? (int) $row['mpti_r'] : null,
+                'target_username' => $row['target_username'],
+                'units' => is_array($payload['units'] ?? null) ? $payload['units'] : [],
+                'departed_at' => (int) $row['mrch_departed_at'],
+                'arrive_at' => (int) $row['mrch_arrive_at'],
+            ];
+        }
+        return $out;
+    }
+
+    /**
      * Resolves all arrived attack marches strictly ordered by (mrch_arrive_at ASC, mrch_id ASC).
      * Recalculates both attacker and defender economies immediately prior to combat.
      *

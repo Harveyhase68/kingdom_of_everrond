@@ -57,6 +57,8 @@ final readonly class EconomySimulator
                 throw new DomainException('Settlement not found.', 'settlement_not_found', 404);
             }
 
+            $this->tickBank->accrueContinuousTicks((int) $settlement['setl_user_id'], $now);
+
             $lastSim = (int) $settlement['setl_last_simulated_at'];
             if ($now <= $lastSim) {
                 return $this->buildSnapshot($settlementId, $clock, $now);
@@ -328,13 +330,15 @@ final readonly class EconomySimulator
         // Army bread & gold upkeep (bread shortage triggers gradual desertion!)
         $armyUpkeep = $this->applyArmyUpkeep($settlementId, $stockUnits, $hours, $mods['food_consumption_mult']);
 
-        // Building maintenance upkeep
+        // Building maintenance upkeep (inactive/dormant until first settlers arrive)
         $buildingUpkeepGold = 0.0;
-        foreach ($buildings as $bKey => $bState) {
-            $def = $buildingDefs[$bKey] ?? null;
-            if ($def !== null && $bState['level'] > 0) {
-                $upkeep = is_numeric($def['upkeep_gold_per_hour'] ?? null) ? (float) $def['upkeep_gold_per_hour'] : 0.5;
-                $buildingUpkeepGold += $upkeep * $bState['level'] * $hours;
+        if ($population >= 1.0) {
+            foreach ($buildings as $bKey => $bState) {
+                $def = $buildingDefs[$bKey] ?? null;
+                if ($def !== null && $bState['level'] > 0) {
+                    $upkeep = is_numeric($def['upkeep_gold_per_hour'] ?? null) ? (float) $def['upkeep_gold_per_hour'] : 0.5;
+                    $buildingUpkeepGold += $upkeep * $bState['level'] * $hours;
+                }
             }
         }
 
@@ -368,7 +372,7 @@ final readonly class EconomySimulator
 
         $profile = $this->db->fetchOne('SELECT uspr_rank_key FROM user_profile WHERE uspr_user_id = :uid', [':uid' => $userId]);
         $rankKey = $profile !== null ? (string) $profile['uspr_rank_key'] : 'mayor';
-        $housingCap = $this->population->housingCapacity($buildings['house']['level'] ?? 1);
+        $housingCap = $this->population->housingCapacity($buildings['house']['level'] ?? 0);
 
         $newPopulation = $this->population->simulateGrowth(
             $population,
@@ -591,7 +595,7 @@ final readonly class EconomySimulator
             'name' => (string) $s['setl_name'],
             'is_capital' => ((int) $s['setl_is_capital']) === 1,
             'population' => round(((int) $s['setl_population']) / $scale, 1),
-            'housing_capacity' => $this->population->housingCapacity($buildings['house']['level'] ?? 1),
+            'housing_capacity' => $this->population->housingCapacity($buildings['house']['level'] ?? 0),
             'happiness' => (int) $s['setl_happiness'],
             'tax_rate' => (int) $s['setl_tax_rate'],
             'water_satisfaction' => (int) $s['setl_water_satisfaction'],

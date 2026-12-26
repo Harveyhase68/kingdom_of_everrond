@@ -1,0 +1,35 @@
+{
+    "name": "harveyhase68/kingdoms-of-everrond",
+    "description": "Kingdoms of Everrond - Persistent casual medieval browser strategy game (pure PHP 8.4+ REST backend & TypeScript PWA frontend)",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": ">=8.3"
+    },
+    "require-dev": {
+        "phpstan/phpstan": "^2.1",
+        "friendsofphp/php-cs-fixer": "^3.68",
+        "phpunit/phpunit": "^11.5"
+    },
+    "autoload": {
+        "psr-4": {
+            "Everrond\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Everrond\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "lint": "php -r \"foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator('src')) as \\$f) { if (\\$f->getExtension() === 'php') { passthru('php -l ' . escapeshellarg(\\$f->getPathname()), \\$c); if (\\$c !== 0) exit(\\$c); } }\"",
+        "phpstan": "vendor/bin/phpstan analyse --memory-limit=512M",
+        "cs:check": "vendor/bin/php-cs-fixer fix --dry-run --diff",
+        "cs:fix": "vendor/bin/php-cs-fixer fix",
+        "test": "vendor/bin/phpunit"
+    },
+    "config": {
+        "sort-packages": true,
+        "optimize-autoloader": true
+    }
+}

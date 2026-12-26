@@ -68,6 +68,7 @@ final readonly class AuthController
         );
 
         $rulerTasks = $this->c->territory->listActiveRulerTasks($uid, $now);
+        $rulerPosition = $this->c->territory->getRulerPosition($uid, $now);
         $activeMarches = $this->c->military->listActiveMarches($uid);
         $expansionInfo = $this->c->territory->expansionDurations($uid);
 
@@ -82,6 +83,7 @@ final readonly class AuthController
                 'profile' => $profile,
                 'settlements' => $settlements,
                 'ruler_tasks' => $rulerTasks,
+                'ruler_position' => $rulerPosition,
                 'active_marches' => $activeMarches,
                 'next_expansion_durations' => $expansionInfo,
             ],

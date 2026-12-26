@@ -86,6 +86,17 @@ export interface RulerTask {
   started_at: number;
   travel_until: number;
   finish_at: number;
+  phase?: 'queued' | 'traveling' | 'active' | 'building';
+}
+
+export interface RulerPosition {
+  tile_id: number | null;
+  q: number;
+  r: number;
+  is_moving: boolean;
+  target_q: number | null;
+  target_r: number | null;
+  current_task_type: string | null;
 }
 
 export interface ActiveMarch {
@@ -123,6 +134,7 @@ export interface UserSession {
     mpti_r: number;
   }>;
   ruler_tasks: RulerTask[];
+  ruler_position?: RulerPosition;
   active_marches: ActiveMarch[];
   next_expansion_durations?: {
     travel_seconds: number;

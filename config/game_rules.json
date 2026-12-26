@@ -429,6 +429,7 @@
     "max_height": 3000,
     "sea_border_rows": 6,
     "mountain_border_cols": 4,
-    "expansion_step_cols": 20
+    "expansion_step_cols": 20,
+    "min_spawn_distance_hexes": 12
   }
 }

@@ -1,4 +1,4 @@
-import { HexTile } from '../types/game';
+import { HexTile, RulerPosition } from '../types/game';
 
 const TERRAIN_COLORS: Record<string, string> = {
   sea: '#35607c',
@@ -11,14 +11,16 @@ const TERRAIN_COLORS: Record<string, string> = {
 
 export interface TooltipFormatter {
   formatOwnerTooltip(tile: HexTile): string;
+  rulerLabel(): string;
 }
 
 /**
  * Interactive mouse-draggable (pan) and focal-point-zoomable HTML5 Canvas Hex World Map.
  *
- * Uses odd-r horizontal offset coordinates so the landmass is perfectly horizontal
- * (North/South sea bands horizontal, West/East mountain borders vertical).
- * Renders floating player hover tooltips directly above Cities and Outposts.
+ * - Uses odd-r horizontal offset coordinates (perfectly horizontal rows).
+ * - Dynamically resizes to fill available viewport height & width cleanly.
+ * - Renders the player's Ruler marker (royal crown + travel path when moving) on top of the map.
+ * - Renders floating player hover tooltips directly above Cities and Outposts.
  */
 export class HexMapCanvas {
   private readonly stage: HTMLDivElement;
@@ -26,6 +28,7 @@ export class HexMapCanvas {
   private readonly tooltip: HTMLDivElement;
   private readonly ctx: CanvasRenderingContext2D;
   private tiles: HexTile[] = [];
+  private rulerPos: RulerPosition | null = null;
   private selected: HexTile | null = null;
   private hovered: HexTile | null = null;
 
@@ -41,6 +44,7 @@ export class HexMapCanvas {
 
   private readonly onMouseMoveBound: (e: MouseEvent) => void;
   private readonly onMouseUpBound: () => void;
+  private readonly onResizeBound: () => void;
 
   constructor(
     container: HTMLElement,
@@ -53,8 +57,6 @@ export class HexMapCanvas {
 
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'hex-map-canvas';
-    this.canvas.width = Math.max(640, container.clientWidth || 840);
-    this.canvas.height = 480;
 
     this.tooltip = document.createElement('div');
     this.tooltip.className = 'map-tooltip';
@@ -70,18 +72,36 @@ export class HexMapCanvas {
     }
     this.ctx = ctx;
 
+    this.syncCanvasDimensions();
+
     this.onMouseMoveBound = (e: MouseEvent) => this.handleWindowMouseMove(e);
     this.onMouseUpBound = () => this.handleWindowMouseUp();
+    this.onResizeBound = () => {
+      const prevCenter = this.pickCenterCoord();
+      this.syncCanvasDimensions();
+      if (prevCenter) {
+        this.centerOn(prevCenter.q, prevCenter.r);
+      } else {
+        this.render();
+      }
+    };
     this.bindEvents();
   }
 
   public destroy(): void {
     window.removeEventListener('mousemove', this.onMouseMoveBound);
     window.removeEventListener('mouseup', this.onMouseUpBound);
+    window.removeEventListener('resize', this.onResizeBound);
+  }
+
+  public setRulerPosition(pos: RulerPosition | null): void {
+    this.rulerPos = pos;
+    this.render();
   }
 
   public setTiles(tiles: HexTile[], centerQ?: number, centerR?: number): void {
     this.tiles = tiles;
+    this.syncCanvasDimensions();
     if (centerQ !== undefined && centerR !== undefined) {
       this.centerOn(centerQ, centerR);
     } else {
@@ -96,10 +116,6 @@ export class HexMapCanvas {
     this.render();
   }
 
-  /**
-   * Focal-point zoom keeps the pixel at (focusX, focusY) stationary on screen
-   * so zooming with +/- buttons or Ctrl+wheel never drifts off toward top-left.
-   */
   public adjustZoom(delta: number, focusX?: number, focusY?: number): void {
     const oldZoom = this.zoom;
     const newZoom = Math.max(0.55, Math.min(2.6, oldZoom + delta));
@@ -136,6 +152,88 @@ export class HexMapCanvas {
 
       this.drawHex(px, py, r, TERRAIN_COLORS[tile.terrain] || '#8b8378', tile);
     }
+
+    this.drawRulerOverlay(r);
+  }
+
+  private drawRulerOverlay(radius: number): void {
+    if (!this.rulerPos) {
+      return;
+    }
+    const ctx = this.ctx;
+    const start = this.oddRToPixel(this.rulerPos.q, this.rulerPos.r, radius);
+    let rx = start.x + this.offsetX;
+    let ry = start.y + this.offsetY;
+
+    // If traveling toward a target hex, draw a dashed royal route and position ruler along the path
+    if (this.rulerPos.is_moving && this.rulerPos.target_q !== null && this.rulerPos.target_r !== null) {
+      const dest = this.oddRToPixel(this.rulerPos.target_q, this.rulerPos.target_r, radius);
+      const dx = dest.x + this.offsetX;
+      const dy = dest.y + this.offsetY;
+
+      ctx.save();
+      ctx.strokeStyle = '#ffdf70';
+      ctx.lineWidth = 2.6;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(dx, dy);
+      ctx.stroke();
+      ctx.restore();
+
+      // Place moving ruler visually halfway along the route so movement is unmistakable
+      rx = (rx + dx) / 2;
+      ry = (ry + dy) / 2;
+    }
+
+    // Glowing royal medallion + gold crown icon
+    const badgeR = Math.max(9, radius * 0.46);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(rx, ry - radius * 0.15, badgeR, 0, Math.PI * 2);
+    ctx.fillStyle = '#241a10';
+    ctx.fill();
+    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = '#f8d35c';
+    ctx.stroke();
+
+    // 3-point medieval crown glyph inside badge
+    const cw = badgeR * 1.15;
+    const ch = badgeR * 0.72;
+    const cx = rx;
+    const cy = ry - radius * 0.15;
+    ctx.fillStyle = '#f8d35c';
+    ctx.beginPath();
+    ctx.moveTo(cx - cw * 0.5, cy + ch * 0.45);
+    ctx.lineTo(cx - cw * 0.5, cy - ch * 0.25);
+    ctx.lineTo(cx - cw * 0.2, cy + ch * 0.08);
+    ctx.lineTo(cx, cy - ch * 0.5);
+    ctx.lineTo(cx + cw * 0.2, cy + ch * 0.08);
+    ctx.lineTo(cx + cw * 0.5, cy - ch * 0.25);
+    ctx.lineTo(cx + cw * 0.5, cy + ch * 0.45);
+    ctx.closePath();
+    ctx.fill();
+
+    // Label pill beneath the crown
+    const label = this.tooltipFormatter.rulerLabel();
+    ctx.font = 'bold 11px "Source Sans 3", sans-serif';
+    const textW = ctx.measureText(label).width;
+    const pillW = textW + 10;
+    const pillH = 16;
+    const pillX = cx - pillW / 2;
+    const pillY = cy + badgeR + 3;
+
+    ctx.fillStyle = 'rgba(36, 26, 16, 0.9)';
+    ctx.fillRect(pillX, pillY, pillW, pillH);
+    ctx.strokeStyle = '#f8d35c';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(pillX, pillY, pillW, pillH);
+
+    ctx.fillStyle = '#f8e6b4';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, cx, pillY + pillH / 2);
+    ctx.restore();
   }
 
   private drawHex(cx: number, cy: number, radius: number, fill: string, tile: HexTile): void {
@@ -156,7 +254,6 @@ export class HexMapCanvas {
     ctx.fillStyle = fill;
     ctx.fill();
 
-    // River ribbon overlay
     if (tile.has_river) {
       ctx.strokeStyle = '#5da9d6';
       ctx.lineWidth = Math.max(2, radius * 0.16);
@@ -166,7 +263,6 @@ export class HexMapCanvas {
       ctx.stroke();
     }
 
-    // Territory & expandable neighbor border coloring
     if (tile.owner_user_id !== null) {
       ctx.strokeStyle = tile.is_own ? '#f4d35e' : '#c94a38';
       ctx.lineWidth = tile.is_own ? 2.5 : 2.0;
@@ -183,7 +279,6 @@ export class HexMapCanvas {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Hover & Selected highlights
     if (this.hovered && this.hovered.id === tile.id) {
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
       ctx.lineWidth = 2;
@@ -195,7 +290,6 @@ export class HexMapCanvas {
       ctx.stroke();
     }
 
-    // City & Outpost icons (only visible structures — mines/fields/fisheries remain hidden)
     if (tile.tile_role === 'city') {
       ctx.fillStyle = tile.is_own ? '#f4d35e' : '#f2ded8';
       ctx.strokeStyle = '#241b12';
@@ -213,9 +307,16 @@ export class HexMapCanvas {
     }
   }
 
-  /**
-   * Odd-r horizontal offset hex projection (pointy-top hexes, straight horizontal rows).
-   */
+  private syncCanvasDimensions(): void {
+    const rect = this.canvas.getBoundingClientRect();
+    const w = Math.max(640, Math.floor(rect.width || this.stage.clientWidth || window.innerWidth - 64));
+    const h = Math.max(480, Math.floor(rect.height || window.innerHeight - 285));
+    if (this.canvas.width !== w || this.canvas.height !== h) {
+      this.canvas.width = w;
+      this.canvas.height = h;
+    }
+  }
+
   private oddRToPixel(q: number, r: number, size: number): { x: number; y: number } {
     const x = size * Math.sqrt(3) * (q + (r & 1) * 0.5);
     const y = size * 1.5 * r;
@@ -280,6 +381,7 @@ export class HexMapCanvas {
 
     window.addEventListener('mousemove', this.onMouseMoveBound);
     window.addEventListener('mouseup', this.onMouseUpBound);
+    window.addEventListener('resize', this.onResizeBound);
 
     this.canvas.addEventListener('mousemove', (e) => {
       if (this.dragging) {

@@ -192,7 +192,7 @@ final readonly class QuestEventService
     /**
      * Starts a ruler activity such as visiting the Church (15 minutes), Legendary Smith (10m), or Diplomacy.
      *
-     * @return array{task_id: int, activity: string, complete_at: int}
+     * @return array{task_id: int, activity: string, started_at: int, complete_at: int}
      */
     public function startRulerActivity(int $userId, string $activity, ?int $now = null): array
     {
@@ -207,21 +207,28 @@ final readonly class QuestEventService
         }
 
         return $this->db->transaction(function () use ($userId, $activity, $durations, $now): array {
-            $busy = $this->db->fetchOne(
-                "SELECT rtask_id FROM ruler_task WHERE rtask_user_id = :uid AND rtask_status = 'active' AND rtask_finish_at > :now LIMIT 1",
-                [':uid' => $userId, ':now' => $now],
+            $activeTasks = $this->db->fetchAll(
+                "SELECT rtask_id, rtask_travel_until FROM ruler_task WHERE rtask_user_id = :uid AND rtask_status = 'active' ORDER BY rtask_travel_until ASC",
+                [':uid' => $userId],
             );
-            if ($busy !== null) {
-                throw new DomainException('Your ruler is already busy with another task. Cancel it first to start a new one.', 'ruler_busy', 409);
+            if (count($activeTasks) >= 10) {
+                throw new DomainException('Ruler task queue is full (maximum 10 tasks).', 'ruler_queue_full', 400);
             }
 
-            $completeAt = $now + $durations[$activity];
+            $rulerFreeAt = $now;
+            foreach ($activeTasks as $t) {
+                $rulerFreeAt = max($rulerFreeAt, (int) $t['rtask_travel_until']);
+            }
+
+            $startedAt = $rulerFreeAt;
+            $completeAt = $startedAt + $durations[$activity];
+
             $this->db->execute(
                 "INSERT INTO ruler_task (
                     rtask_user_id, rtask_task_type, rtask_target_tile_id, rtask_payload_json,
                     rtask_started_at, rtask_travel_until, rtask_finish_at, rtask_status
-                 ) VALUES (:uid, :act, NULL, '{}', :now1, :now2, :fin, 'active')",
-                [':uid' => $userId, ':act' => $activity, ':now1' => $now, ':now2' => $now, ':fin' => $completeAt],
+                 ) VALUES (:uid, :act, NULL, '{}', :start, :fin1, :fin2, 'active')",
+                [':uid' => $userId, ':act' => $activity, ':start' => $startedAt, ':fin1' => $completeAt, ':fin2' => $completeAt],
             );
             $taskId = $this->db->lastInsertId();
 
@@ -230,7 +237,7 @@ final readonly class QuestEventService
                 [':act' => $activity, ':until' => $completeAt, ':now' => $now, ':uid' => $userId],
             );
 
-            return ['task_id' => $taskId, 'activity' => $activity, 'complete_at' => $completeAt];
+            return ['task_id' => $taskId, 'activity' => $activity, 'started_at' => $startedAt, 'complete_at' => $completeAt];
         });
     }
 

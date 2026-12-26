@@ -56,6 +56,15 @@ final class Router
                 } catch (DomainException $e) {
                     return Response::error($e->getMessage(), $e->errorCode, $e->statusCode);
                 } catch (Throwable $e) {
+                    error_log(sprintf(
+                        '[Everrond API 500] %s %s -> %s: %s in %s:%d',
+                        $request->method,
+                        $request->path,
+                        $e::class,
+                        $e->getMessage(),
+                        $e->getFile(),
+                        $e->getLine(),
+                    ));
                     $message = $debug ? $e->getMessage() : 'Internal server error.';
                     return Response::error($message, 'internal_error', 500);
                 }

@@ -133,7 +133,19 @@ final class MapAndMilitaryTest extends TestCase
         self::assertSame(600, $task['travel_seconds']);
         self::assertSame(14400, $task['build_seconds']);
 
-        // Cancel frees ruler; re-starting and advancing time claims the outpost
+        // Immediately queue a Church visit: must chain right after 10m travel (NOT after 4h build!)
+        $church = $c->quests->startRulerActivity($p['user_id'], 'visit_church', $epoch);
+        self::assertSame($task['travel_until'], $church['started_at']);
+        self::assertSame($task['travel_until'] + 900, $church['complete_at']);
+
+        // Ruler live position reports moving toward target hex
+        $pos = $c->territory->getRulerPosition($p['user_id'], $epoch + 100);
+        self::assertTrue($pos['is_moving']);
+        self::assertSame($neighbor->q, $pos['target_q']);
+        self::assertSame($neighbor->r, $pos['target_r']);
+
+        // Cancel both tasks frees ruler; re-starting and advancing time claims the outpost
+        $c->territory->cancelRulerTask($p['user_id'], $church['task_id'], $epoch + 10);
         $c->territory->cancelRulerTask($p['user_id'], $task['task_id'], $epoch + 10);
         $task2 = $c->territory->startOutpostExpansion($p['user_id'], (int) $target['mpti_id'], 'outpost', $epoch + 20);
         $done = $c->territory->completeDueRulerTasks($task2['finish_at'] + 1);
@@ -146,6 +158,21 @@ final class MapAndMilitaryTest extends TestCase
         // Second outpost build duration is strictly longer than 4 hours!
         $dur2 = $c->territory->expansionDurations($p['user_id']);
         self::assertGreaterThan(14400, $dur2['build_seconds']);
+    }
+
+    public function testNewPlayerSpawnSpacingAtLeastTwelveHexes(): void
+    {
+        $epoch = 1767225600;
+        $c = TestHarness::boot(60, $epoch);
+
+        $p1 = $c->auth->register('lord_alpha', 'SecurePass123!', '10.11.0.1', null, false, 'en', $epoch);
+        $p2 = $c->auth->register('lord_beta', 'SecurePass123!', '10.11.0.2', null, false, 'en', $epoch);
+
+        $t1 = $c->db->fetchOne('SELECT mpti_q, mpti_r FROM map_tile WHERE mpti_settlement_id = :sid', [':sid' => $p1['settlement_id']]);
+        $t2 = $c->db->fetchOne('SELECT mpti_q, mpti_r FROM map_tile WHERE mpti_settlement_id = :sid', [':sid' => $p2['settlement_id']]);
+
+        $dist = (new HexCoord((int) $t1['mpti_q'], (int) $t1['mpti_r']))->distanceTo(new HexCoord((int) $t2['mpti_q'], (int) $t2['mpti_r']));
+        self::assertGreaterThanOrEqual(12, $dist);
     }
 
     public function testPermanentGarrisonRequiredForCastleWall(): void

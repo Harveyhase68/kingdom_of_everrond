@@ -51,15 +51,47 @@ class EverrondApp {
     // 1-second lightweight live countdown ticker (updates countdown spans in place without losing focus)
     window.setInterval(() => this.tickLiveCountdowns(), 1000);
 
-    // 30-second gentle background state sync when user is not typing in a form field
+    // 15-second seamless PARTIAL DOM refresh: updates ONLY topbar status, resource strip, Ruler HUD, and map ruler position (zero full-page redraw!)
     window.setInterval(() => {
-      const tag = document.activeElement?.tagName;
-      if (this.session && this.activeTab !== 'map' && !this.accelerateTarget && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
-        void this.refreshSession().then(() => this.render()).catch(() => undefined);
+      if (this.session) {
+        void this.refreshLiveHudOnly();
       }
-    }, 30000);
+    }, 15000);
 
     this.render();
+  }
+
+  private async refreshLiveHudOnly(): Promise<void> {
+    try {
+      await this.refreshSession();
+      if (!this.session || !this.settlement) {
+        return;
+      }
+
+      const statusHost = document.getElementById('world-status-bar');
+      if (statusHost) {
+        statusHost.innerHTML = this.buildWorldStatusHtml();
+        this.bindLogoutButton();
+      }
+
+      const resHost = document.getElementById('resource-strip');
+      if (resHost) {
+        resHost.innerHTML = this.buildResourceStripHtml();
+      }
+
+      const hudHost = document.getElementById('ruler-hud-host');
+      if (hudHost) {
+        this.renderRulerHud(hudHost);
+      }
+
+      if (this.activeMapCanvas) {
+        this.activeMapCanvas.setRulerPosition(this.session.ruler_position ?? null);
+      }
+
+      this.tickLiveCountdowns();
+    } catch {
+      // Ignore transient polling failures
+    }
   }
 
   private nowServerSec(): number {
@@ -109,6 +141,43 @@ class EverrondApp {
     });
   }
 
+  private buildWorldStatusHtml(): string {
+    const s = this.settlement!;
+    const p = this.session!.profile;
+    const clock = s.world_clock;
+    return `
+      <span class="status-chip">${this.escape(this.session!.username)} (${this.escape(this.i18n.t(`rank.${p.uspr_rank_key}`, p.uspr_rank_key))})</span>
+      <span class="status-chip">${this.i18n.t('clock.season')}: ${this.escape(this.i18n.t(`season.${clock.season}`, clock.season))} | ${this.i18n.t('clock.weather')}: ${this.escape(this.i18n.t(`weather.${clock.weather}`, clock.weather))}</span>
+      <span class="status-chip">${this.i18n.t('settlement.pocket_gold')}: <strong>${s.gold_pocket.toFixed(1)}</strong></span>
+      <span class="status-chip">${this.i18n.t('settlement.vault_gold')}: <strong>${s.gold_vault.toFixed(1)}</strong></span>
+      <span class="status-chip">${this.i18n.t('settlement.tick_bank')}: <strong>${p.uspr_tick_minutes}</strong></span>
+      <button class="btn btn-secondary" id="btn-logout">${this.i18n.t('auth.logout')}</button>
+    `;
+  }
+
+  private buildResourceStripHtml(): string {
+    const s = this.settlement!;
+    return `
+      <span class="res-pill"><strong>${this.i18n.t('settlement.population')}:</strong> ${s.population.toFixed(0)}/${s.housing_capacity}</span>
+      <span class="res-pill"><strong>${this.i18n.t('settlement.happiness')}:</strong> ${s.happiness}%</span>
+      <span class="res-pill"><strong>${this.i18n.t('settlement.water')}:</strong> ${s.water_satisfaction}%</span>
+      ${Object.entries(s.resources).map(([k, v]) => `
+        <span class="res-pill${v.paused ? ' paused' : ''}" title="${v.paused ? 'Storage full - production paused' : ''}">
+          <strong>${this.escape(this.i18n.t(`resource.${k}`, k))}:</strong> ${v.amount.toFixed(0)}/${v.cap.toFixed(0)}
+        </span>
+      `).join('')}
+    `;
+  }
+
+  private bindLogoutButton(): void {
+    this.root.querySelector('#btn-logout')?.addEventListener('click', () => {
+      this.api.setToken(null);
+      this.session = null;
+      this.settlement = null;
+      this.render();
+    });
+  }
+
   private render(): void {
     if (this.activeMapCanvas) {
       this.activeMapCanvas.destroy();
@@ -120,22 +189,13 @@ class EverrondApp {
       return;
     }
 
-    const s = this.settlement;
-    const p = this.session.profile;
-    const clock = s.world_clock;
-
     this.root.innerHTML = `
       <header class="topbar">
         <div>
           <h1 class="brand-title">${this.i18n.t('app.title')}</h1>
         </div>
-        <div class="world-status">
-          <span class="status-chip">${this.escape(this.session.username)} (${this.escape(this.i18n.t(`rank.${p.uspr_rank_key}`, p.uspr_rank_key))})</span>
-          <span class="status-chip">${this.i18n.t('clock.season')}: ${this.escape(this.i18n.t(`season.${clock.season}`, clock.season))} | ${this.i18n.t('clock.weather')}: ${this.escape(this.i18n.t(`weather.${clock.weather}`, clock.weather))}</span>
-          <span class="status-chip">${this.i18n.t('settlement.pocket_gold')}: <strong>${s.gold_pocket.toFixed(1)}</strong></span>
-          <span class="status-chip">${this.i18n.t('settlement.vault_gold')}: <strong>${s.gold_vault.toFixed(1)}</strong></span>
-          <span class="status-chip">${this.i18n.t('settlement.tick_bank')}: <strong>${p.uspr_tick_minutes}</strong></span>
-          <button class="btn btn-secondary" id="btn-logout">${this.i18n.t('auth.logout')}</button>
+        <div class="world-status" id="world-status-bar">
+          ${this.buildWorldStatusHtml()}
         </div>
       </header>
       <nav class="nav-bar" id="main-nav">
@@ -150,27 +210,15 @@ class EverrondApp {
         ${this.navButton('rankings', 'nav.rankings')}
         ${this.navButton('profile', 'nav.profile')}
       </nav>
-      <section class="resource-strip">
-        <span class="res-pill"><strong>${this.i18n.t('settlement.population')}:</strong> ${s.population.toFixed(0)}/${s.housing_capacity}</span>
-        <span class="res-pill"><strong>${this.i18n.t('settlement.happiness')}:</strong> ${s.happiness}%</span>
-        <span class="res-pill"><strong>${this.i18n.t('settlement.water')}:</strong> ${s.water_satisfaction}%</span>
-        ${Object.entries(s.resources).map(([k, v]) => `
-          <span class="res-pill${v.paused ? ' paused' : ''}" title="${v.paused ? 'Storage full - production paused' : ''}">
-            <strong>${this.escape(this.i18n.t(`resource.${k}`, k))}:</strong> ${v.amount.toFixed(0)}/${v.cap.toFixed(0)}
-          </span>
-        `).join('')}
+      <section class="resource-strip" id="resource-strip">
+        ${this.buildResourceStripHtml()}
       </section>
       <main class="main-container" id="tab-content"></main>
       <div id="ruler-hud-host"></div>
       <div id="modal-host"></div>
     `;
 
-    this.root.querySelector('#btn-logout')?.addEventListener('click', () => {
-      this.api.setToken(null);
-      this.session = null;
-      this.settlement = null;
-      this.render();
-    });
+    this.bindLogoutButton();
 
     this.root.querySelectorAll<HTMLButtonElement>('#main-nav .nav-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -581,16 +629,22 @@ class EverrondApp {
     host.innerHTML = `
       <aside class="ruler-hud">
         <div class="ruler-hud-header">
-          <span>${this.i18n.t('ruler.hud_title')}</span>
+          <span>${this.i18n.t('ruler.hud_title')} (${tasks.length}/10)</span>
           <button class="btn btn-xs btn-secondary" id="btn-toggle-hud">${this.hudCollapsed ? '+' : '−'}</button>
         </div>
         ${this.hudCollapsed ? '' : `
           <div class="ruler-hud-body">
             ${tasks.length === 0 && marches.length === 0 ? `<div style="color:#c8baa2">${this.i18n.t('ruler.idle')}</div>` : ''}
-            ${tasks.map((t) => {
-              const isTraveling = t.travel_until > now;
-              const phaseLabel = isTraveling ? this.i18n.t('ruler.phase_travel') : this.i18n.t('ruler.phase_work');
-              const countdownTarget = isTraveling ? t.travel_until : t.finish_at;
+            ${tasks.map((t, idx) => {
+              const phase = t.phase ?? (t.started_at > now ? 'queued' : (t.travel_until > now ? (t.task_type === 'expand_outpost' ? 'traveling' : 'active') : 'building'));
+              const phaseLabel = phase === 'queued'
+                ? this.i18n.t('ruler.phase_queued')
+                : (phase === 'traveling'
+                  ? this.i18n.t('ruler.phase_travel')
+                  : (phase === 'building' ? this.i18n.t('ruler.phase_building') : this.i18n.t('ruler.phase_work')));
+              const countdownTarget = phase === 'queued'
+                ? t.started_at
+                : (phase === 'traveling' ? t.travel_until : t.finish_at);
               const taskLabel = this.i18n.t(`ruler.task.${t.task_type}`, t.task_type);
               const qCoord = t.payload['q'];
               const rCoord = t.payload['r'];
@@ -598,10 +652,10 @@ class EverrondApp {
               return `
                 <div class="ruler-task-row">
                   <div>
-                    <div><strong>${this.escape(taskLabel)}${coordTxt}</strong></div>
+                    <div><strong>#${idx + 1} ${this.escape(taskLabel)}${coordTxt}</strong></div>
                     <div style="font-size:0.78rem;color:#d6c6a9">
                       ${this.escape(phaseLabel)}: <span data-countdown-until="${countdownTarget}">${this.formatDuration(countdownTarget - now)}</span>
-                      ${isTraveling ? ` (Total: <span data-countdown-until="${t.finish_at}">${this.formatDuration(t.finish_at - now)}</span>)` : ''}
+                      ${phase === 'traveling' ? ` (Total: <span data-countdown-until="${t.finish_at}">${this.formatDuration(t.finish_at - now)}</span>)` : ''}
                     </div>
                   </div>
                   <button class="btn btn-xs btn-danger btn-cancel-rtask" data-tid="${t.id}">${this.i18n.t('ruler.cancel')}</button>
@@ -648,22 +702,23 @@ class EverrondApp {
     const cap = this.session!.settlements[0];
     const capQ = cap?.mpti_q ?? 100;
     const capR = cap?.mpti_r ?? 100;
+    const rulerPos = this.session!.ruler_position ?? null;
     const expDur = this.session!.next_expansion_durations;
 
     container.innerHTML = `
-      <div class="panel">
+      <div class="panel" style="margin-bottom:0.5rem">
         <div class="panel-header">
           <h3>${this.i18n.t('map.title')}</h3>
           <div style="display:flex;gap:0.4rem;flex-wrap:wrap">
             <button class="btn btn-secondary" id="map-center-cap">${this.i18n.t('map.center_capital')} (${capQ}, ${capR})</button>
+            ${rulerPos ? `<button class="btn btn-secondary" id="map-center-ruler">${this.i18n.t('map.center_ruler')} (${rulerPos.q}, ${rulerPos.r})</button>` : ''}
             <button class="btn btn-secondary" id="map-zoom-in">+ Zoom</button>
             <button class="btn btn-secondary" id="map-zoom-out">- Zoom</button>
           </div>
         </div>
-        <p style="font-size:0.86rem;color:var(--text-muted);margin-bottom:0.35rem">${this.i18n.t('map.stealth_notice')}</p>
-        <p style="font-size:0.84rem;color:var(--text-muted);margin-top:0">${this.i18n.t('map.adjacent_only_notice')}</p>
+        <p style="font-size:0.84rem;color:var(--text-muted);margin:0 0 0.5rem">${this.i18n.t('map.stealth_notice')} ${this.i18n.t('map.adjacent_only_notice')}</p>
         <div id="map-canvas-host"></div>
-        <div id="tile-inspector" style="margin-top:0.9rem;padding-top:0.75rem;border-top:1px solid var(--border-stone)">
+        <div id="tile-inspector" style="margin-top:0.75rem;padding-top:0.65rem;border-top:1px solid var(--border-stone)">
           ${this.i18n.t('map.click_hint')}
         </div>
       </div>
@@ -673,8 +728,9 @@ class EverrondApp {
     const inspector = container.querySelector('#tile-inspector') as HTMLElement;
 
     const loadRegion = async (cq: number, cr: number, recenter: boolean): Promise<void> => {
-      const res = await this.api.request<{ tiles: HexTile[] }>('GET', `/map/viewport?min_q=${cq - 16}&max_q=${cq + 16}&min_r=${cr - 12}&max_r=${cr + 12}`);
+      const res = await this.api.request<{ tiles: HexTile[] }>('GET', `/map/viewport?min_q=${cq - 26}&max_q=${cq + 26}&min_r=${cr - 18}&max_r=${cr + 18}`);
       mapCanvas.setTiles(res.tiles, recenter ? cq : undefined, recenter ? cr : undefined);
+      mapCanvas.setRulerPosition(this.session?.ruler_position ?? null);
     };
 
     const mapCanvas = new HexMapCanvas(
@@ -713,6 +769,7 @@ class EverrondApp {
         void loadRegion(cq, cr, false);
       },
       {
+        rulerLabel: (): string => this.i18n.t('ruler.marker', 'Ruler'),
         formatOwnerTooltip: (tile: HexTile): string => {
           const avatarUrl = tile.owner_avatar_media_id ? `/api/media/${tile.owner_avatar_media_id}` : '/icon.svg';
           const roleKey = tile.is_capital ? 'map.tooltip_role_capital' : (tile.tile_role === 'city' ? 'map.tooltip_role_city' : 'map.tooltip_role_outpost');
@@ -738,6 +795,12 @@ class EverrondApp {
     container.querySelector('#map-zoom-in')?.addEventListener('click', () => mapCanvas.adjustZoom(0.22));
     container.querySelector('#map-zoom-out')?.addEventListener('click', () => mapCanvas.adjustZoom(-0.22));
     container.querySelector('#map-center-cap')?.addEventListener('click', () => void loadRegion(capQ, capR, true));
+    container.querySelector('#map-center-ruler')?.addEventListener('click', () => {
+      const rp = this.session?.ruler_position;
+      if (rp) {
+        void loadRegion(rp.q, rp.r, true);
+      }
+    });
 
     await loadRegion(capQ, capR, true);
   }

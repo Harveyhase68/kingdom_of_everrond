@@ -183,7 +183,8 @@ final readonly class WorldMapGenerator
     }
 
     /**
-     * Finds a fair starting tile using concentric settlement rings from the map center.
+     * Finds a fair starting tile using concentric settlement rings from the map center,
+     * maintaining a minimum hex distance (default 12 hexes) from all existing player capitals/cities.
      *
      * @return array<string, mixed>
      */
@@ -192,8 +193,22 @@ final readonly class WorldMapGenerator
         $world = $this->requireWorldState();
         $centerQ = (int) floor(((int) $world['wrst_min_q'] + (int) $world['wrst_max_q']) / 2);
         $centerR = (int) floor(((int) $world['wrst_min_r'] + (int) $world['wrst_max_r']) / 2);
+        $mapCfg = $this->rules->section('map');
+        $minSpacing = is_int($mapCfg['min_spawn_distance_hexes'] ?? null) ? $mapCfg['min_spawn_distance_hexes'] : 12;
 
-        $tile = $this->db->fetchOne(
+        // Collect all existing settlement coordinates for distance spacing
+        $existingRows = $this->db->fetchAll(
+            'SELECT t.mpti_q, t.mpti_r
+             FROM settlement s
+             INNER JOIN map_tile t ON t.mpti_id = s.setl_tile_id',
+        );
+        $existingCoords = [];
+        foreach ($existingRows as $er) {
+            $existingCoords[] = new HexCoord((int) $er['mpti_q'], (int) $er['mpti_r']);
+        }
+
+        // First player spawns right near the fertile center; subsequent players maintain >= 12 hex spacing
+        $candidates = $this->db->fetchAll(
             "SELECT *
              FROM map_tile
              WHERE mpti_owner_user_id IS NULL
@@ -201,7 +216,7 @@ final readonly class WorldMapGenerator
                AND mpti_fertility >= 55
                AND mpti_water_access >= 45
              ORDER BY ((mpti_q - :cq1) * (mpti_q - :cq2) + (mpti_r - :cr1) * (mpti_r - :cr2)) ASC
-             LIMIT 1",
+             LIMIT 1200",
             [
                 ':cq1' => $centerQ,
                 ':cq2' => $centerQ,
@@ -210,18 +225,37 @@ final readonly class WorldMapGenerator
             ],
         );
 
-        if ($tile === null) {
-            // Auto-expand East/West if map is full!
-            $this->expandEastWest();
-            $tile = $this->db->fetchOne(
-                "SELECT *
-                 FROM map_tile
-                 WHERE mpti_owner_user_id IS NULL
-                   AND mpti_terrain IN ('plains', 'forest', 'hills')
-                 ORDER BY mpti_fertility DESC
-                 LIMIT 1",
-            );
+        if ($existingCoords === [] && $candidates !== []) {
+            return $candidates[0];
         }
+
+        // Try target spacing first (12 hexes), stepping down only if a small test map is crowded
+        foreach ([$minSpacing, 8, 4, 1] as $requiredDist) {
+            foreach ($candidates as $cand) {
+                $candHex = new HexCoord((int) $cand['mpti_q'], (int) $cand['mpti_r']);
+                $farEnough = true;
+                foreach ($existingCoords as $occ) {
+                    if ($candHex->distanceTo($occ) < $requiredDist) {
+                        $farEnough = false;
+                        break;
+                    }
+                }
+                if ($farEnough) {
+                    return $cand;
+                }
+            }
+        }
+
+        // Auto-expand East/West if map is full!
+        $this->expandEastWest();
+        $tile = $this->db->fetchOne(
+            "SELECT *
+             FROM map_tile
+             WHERE mpti_owner_user_id IS NULL
+               AND mpti_terrain IN ('plains', 'forest', 'hills')
+             ORDER BY mpti_fertility DESC
+             LIMIT 1",
+        );
 
         if ($tile === null) {
             throw new DomainException('No spawnable map tile available.', 'no_spawn_tile', 500);

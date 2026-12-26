@@ -176,6 +176,18 @@ final readonly class AuthService
 
             $token = $this->issueToken($userId, 'registration', $now);
 
+            if ($email !== null && $this->config->getBool('mail', 'enabled', false)) {
+                $from = $this->config->getString('mail', 'from_address', 'noreply@everrond.com');
+                $baseUrl = rtrim($this->config->getString('app', 'base_url', 'https://everrond.com'), '/');
+                $verifyUrl = $baseUrl . '/api/auth/verify-email?token=' . urlencode((string) $verifyToken);
+                @mail(
+                    $email,
+                    'Kingdoms of Everrond - Verify your email',
+                    "Welcome to Kingdoms of Everrond, {$username}!\n\nVerify your email address here:\n{$verifyUrl}\n",
+                    'From: ' . $from,
+                );
+            }
+
             return [
                 'user_id' => $userId,
                 'username' => $username,

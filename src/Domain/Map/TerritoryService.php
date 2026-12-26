@@ -73,11 +73,14 @@ final readonly class TerritoryService
         ];
     }
 
+    private const int MAX_RULER_QUEUE = 10;
+
     /**
-     * Starts a timed adjacent Outpost expansion:
-     * 1. Ruler travels to the adjacent hex (~10 minutes).
-     * 2. Outpost is constructed (4 hours for 1st outpost, scaling longer for subsequent outposts).
-     * 3. Upon completion, the tile becomes owned and the ruler is free to move again.
+     * Queues a timed adjacent Outpost expansion into the 10-slot sequential Ruler Queue:
+     * 1. Ruler travels to the adjacent hex (~10 minutes) sequentially after any earlier Ruler tasks.
+     * 2. Once the Ruler arrives (rtask_travel_until), the Ruler is immediately FREE for the next queued task
+     *    (e.g., returning to pray in Church or visiting the Legendary Smith).
+     * 3. Outpost construction finishes independently after build_seconds (4h for 1st outpost, scaling longer).
      *
      * @return array{task_id: int, tile_id: int, role: string, started_at: int, travel_until: int, finish_at: int, travel_seconds: int, build_seconds: int}
      */
@@ -91,12 +94,12 @@ final readonly class TerritoryService
         $this->completeDueRulerTasks($now);
 
         return $this->db->transaction(function () use ($userId, $tileId, $role, $now): array {
-            $busy = $this->db->fetchOne(
-                "SELECT rtask_id FROM ruler_task WHERE rtask_user_id = :uid AND rtask_status = 'active' LIMIT 1",
+            $activeTasks = $this->db->fetchAll(
+                "SELECT rtask_id, rtask_task_type, rtask_travel_until FROM ruler_task WHERE rtask_user_id = :uid AND rtask_status = 'active' ORDER BY rtask_travel_until ASC, rtask_id ASC",
                 [':uid' => $userId],
             );
-            if ($busy !== null) {
-                throw new DomainException('Your ruler is already busy with another task. Wait for completion or cancel it first.', 'ruler_busy', 409);
+            if (count($activeTasks) >= self::MAX_RULER_QUEUE) {
+                throw new DomainException('Ruler task queue is full (maximum 10 tasks).', 'ruler_queue_full', 400);
             }
 
             $tile = $this->db->fetchOne(
@@ -122,7 +125,16 @@ final readonly class TerritoryService
                 throw new DomainException('Another expedition is already establishing an outpost on this tile.', 'tile_expansion_pending', 409);
             }
 
-            if ($this->ownedTileCount($userId) >= $this->maxAllowedTiles($userId)) {
+            $pendingExpansions = 0;
+            $rulerFreeAt = $now;
+            foreach ($activeTasks as $at) {
+                if ((string) $at['rtask_task_type'] === 'expand_outpost') {
+                    $pendingExpansions++;
+                }
+                $rulerFreeAt = max($rulerFreeAt, (int) $at['rtask_travel_until']);
+            }
+
+            if (($this->ownedTileCount($userId) + $pendingExpansions) >= $this->maxAllowedTiles($userId)) {
                 throw new DomainException('Expansion limit reached. Upgrade Expansion Charter research first.', 'expansion_cap_reached', 400);
             }
 
@@ -131,8 +143,9 @@ final readonly class TerritoryService
             }
 
             $durations = $this->expansionDurations($userId);
-            $travelUntil = $now + $durations['travel_seconds'];
-            $finishAt = $now + $durations['total_seconds'];
+            $startedAt = $rulerFreeAt;
+            $travelUntil = $startedAt + $durations['travel_seconds'];
+            $finishAt = $travelUntil + $durations['build_seconds'];
 
             $this->db->execute(
                 "INSERT INTO ruler_task (
@@ -150,7 +163,7 @@ final readonly class TerritoryService
                         'q' => (int) $tile['mpti_q'],
                         'r' => (int) $tile['mpti_r'],
                     ], JSON_THROW_ON_ERROR),
-                    ':start' => $now,
+                    ':start' => $startedAt,
                     ':travel' => $travelUntil,
                     ':finish' => $finishAt,
                 ],
@@ -159,16 +172,16 @@ final readonly class TerritoryService
 
             $this->db->execute(
                 "UPDATE user_profile
-                 SET uspr_ruler_activity = 'expand_outpost', uspr_ruler_activity_until = :fin, uspr_updated_at = :now
+                 SET uspr_ruler_activity = 'expand_outpost', uspr_ruler_activity_until = :until, uspr_updated_at = :now
                  WHERE uspr_user_id = :uid",
-                [':fin' => $finishAt, ':now' => $now, ':uid' => $userId],
+                [':until' => $travelUntil, ':now' => $now, ':uid' => $userId],
             );
 
             return [
                 'task_id' => $taskId,
                 'tile_id' => $tileId,
                 'role' => $role,
-                'started_at' => $now,
+                'started_at' => $startedAt,
                 'travel_until' => $travelUntil,
                 'finish_at' => $finishAt,
                 'travel_seconds' => $durations['travel_seconds'],
@@ -178,12 +191,27 @@ final readonly class TerritoryService
     }
 
     /**
-     * Completes all due ruler tasks (outpost claims, church visits, legendary smith visits, travel)
-     * and frees the ruler to move again.
+     * Completes all due ruler tasks (outpost claims, church visits, legendary smith visits, diplomacy, travel)
+     * and updates ruler coordinates when arrival timestamps pass.
      */
     public function completeDueRulerTasks(?int $upTo = null): int
     {
         $now = $upTo ?? time();
+
+        // Update ruler position for tasks where ruler has already arrived (even if outpost is still building!)
+        $arrived = $this->db->fetchAll(
+            "SELECT rtask_user_id, rtask_target_tile_id FROM ruler_task
+             WHERE rtask_status = 'active' AND rtask_target_tile_id IS NOT NULL AND rtask_travel_until <= :ts
+             ORDER BY rtask_travel_until ASC",
+            [':ts' => $now],
+        );
+        foreach ($arrived as $arr) {
+            $this->db->execute(
+                'UPDATE user_profile SET uspr_ruler_tile_id = :tid WHERE uspr_user_id = :uid',
+                [':tid' => (int) $arr['rtask_target_tile_id'], ':uid' => (int) $arr['rtask_user_id']],
+            );
+        }
+
         $due = $this->db->fetchAll(
             "SELECT * FROM ruler_task WHERE rtask_status = 'active' AND rtask_finish_at <= :ts ORDER BY rtask_finish_at ASC, rtask_id ASC",
             [':ts' => $now],
@@ -215,16 +243,19 @@ final readonly class TerritoryService
                             'UPDATE map_tile SET mpti_owner_user_id = :uid, mpti_tile_role = :role, mpti_claimed_at = :now WHERE mpti_id = :tid',
                             [':uid' => $userId, ':role' => $role, ':now' => (int) $task['rtask_finish_at'], ':tid' => $tileId],
                         );
+                    }
+                } elseif (in_array($type, ['visit_church', 'visit_legendary_smith', 'diplomacy_mission'], true)) {
+                    // Return ruler location to Capital after town/realm activities
+                    $cap = $this->db->fetchOne(
+                        'SELECT setl_tile_id FROM settlement WHERE setl_user_id = :uid ORDER BY setl_is_capital DESC, setl_id ASC LIMIT 1',
+                        [':uid' => $userId],
+                    );
+                    if ($cap !== null) {
                         $this->db->execute(
                             'UPDATE user_profile SET uspr_ruler_tile_id = :tid WHERE uspr_user_id = :uid',
-                            [':tid' => $tileId, ':uid' => $userId],
+                            [':tid' => (int) $cap['setl_tile_id'], ':uid' => $userId],
                         );
                     }
-                } elseif ($type === 'move_ruler' && $task['rtask_target_tile_id'] !== null) {
-                    $this->db->execute(
-                        'UPDATE user_profile SET uspr_ruler_tile_id = :tid WHERE uspr_user_id = :uid',
-                        [':tid' => (int) $task['rtask_target_tile_id'], ':uid' => $userId],
-                    );
                 }
 
                 $this->db->execute("UPDATE ruler_task SET rtask_status = 'completed' WHERE rtask_id = :id", [':id' => $taskId]);
@@ -237,7 +268,7 @@ final readonly class TerritoryService
     }
 
     /**
-     * Cancels an active ruler task immediately, freeing the ruler.
+     * Cancels an active or queued ruler task immediately.
      */
     public function cancelRulerTask(int $userId, int $taskId, ?int $now = null): void
     {
@@ -260,7 +291,7 @@ final readonly class TerritoryService
     }
 
     /**
-     * Returns active ruler tasks for a player (for the bottom-right Ruler Status HUD).
+     * Returns active & queued ruler tasks for a player (for the 10-slot Ruler Queue HUD).
      *
      * @return list<array<string, mixed>>
      */
@@ -270,24 +301,96 @@ final readonly class TerritoryService
         $this->completeDueRulerTasks($now);
 
         $rows = $this->db->fetchAll(
-            "SELECT * FROM ruler_task WHERE rtask_user_id = :uid AND rtask_status = 'active' ORDER BY rtask_finish_at ASC",
+            "SELECT * FROM ruler_task WHERE rtask_user_id = :uid AND rtask_status = 'active' ORDER BY rtask_started_at ASC, rtask_id ASC",
             [':uid' => $userId],
         );
 
         $out = [];
         foreach ($rows as $row) {
             $payload = json_decode((string) $row['rtask_payload_json'], true);
+            $startedAt = (int) $row['rtask_started_at'];
+            $travelUntil = (int) $row['rtask_travel_until'];
+            $finishAt = (int) $row['rtask_finish_at'];
+
+            $phase = 'queued';
+            if ($now >= $startedAt && $now < $travelUntil) {
+                $phase = (string) $row['rtask_task_type'] === 'expand_outpost' ? 'traveling' : 'active';
+            } elseif ($now >= $travelUntil && $now < $finishAt) {
+                $phase = 'building'; // Ruler already freed for next task; outpost construction finishing!
+            }
+
             $out[] = [
                 'id' => (int) $row['rtask_id'],
                 'task_type' => (string) $row['rtask_task_type'],
                 'target_tile_id' => $row['rtask_target_tile_id'] !== null ? (int) $row['rtask_target_tile_id'] : null,
                 'payload' => is_array($payload) ? $payload : [],
-                'started_at' => (int) $row['rtask_started_at'],
-                'travel_until' => (int) $row['rtask_travel_until'],
-                'finish_at' => (int) $row['rtask_finish_at'],
+                'started_at' => $startedAt,
+                'travel_until' => $travelUntil,
+                'finish_at' => $finishAt,
+                'phase' => $phase,
             ];
         }
         return $out;
+    }
+
+    /**
+     * Returns the Ruler's live coordinates on the world map (including movement destination if traveling).
+     *
+     * @return array{tile_id: ?int, q: int, r: int, is_moving: bool, target_q: ?int, target_r: ?int, current_task_type: ?string}
+     */
+    public function getRulerPosition(int $userId, ?int $now = null): array
+    {
+        $now ??= time();
+        $this->completeDueRulerTasks($now);
+
+        $prof = $this->db->fetchOne(
+            'SELECT p.uspr_ruler_tile_id, t.mpti_q, t.mpti_r
+             FROM user_profile p
+             LEFT JOIN map_tile t ON t.mpti_id = p.uspr_ruler_tile_id
+             WHERE p.uspr_user_id = :uid',
+            [':uid' => $userId],
+        );
+
+        $tileId = $prof !== null && $prof['uspr_ruler_tile_id'] !== null ? (int) $prof['uspr_ruler_tile_id'] : null;
+        $q = $prof !== null && $prof['mpti_q'] !== null ? (int) $prof['mpti_q'] : 100;
+        $r = $prof !== null && $prof['mpti_r'] !== null ? (int) $prof['mpti_r'] : 100;
+
+        $activeMove = $this->db->fetchOne(
+            "SELECT rtask_task_type, rtask_payload_json
+             FROM ruler_task
+             WHERE rtask_user_id = :uid
+               AND rtask_status = 'active'
+               AND rtask_started_at <= :n1
+               AND rtask_travel_until > :n2
+             ORDER BY rtask_started_at ASC
+             LIMIT 1",
+            [':uid' => $userId, ':n1' => $now, ':n2' => $now],
+        );
+
+        $isMoving = false;
+        $targetQ = null;
+        $targetR = null;
+        $taskType = null;
+
+        if ($activeMove !== null) {
+            $taskType = (string) $activeMove['rtask_task_type'];
+            $payload = json_decode((string) $activeMove['rtask_payload_json'], true);
+            if (is_array($payload) && is_int($payload['q'] ?? null) && is_int($payload['r'] ?? null)) {
+                $isMoving = true;
+                $targetQ = $payload['q'];
+                $targetR = $payload['r'];
+            }
+        }
+
+        return [
+            'tile_id' => $tileId,
+            'q' => $q,
+            'r' => $r,
+            'is_moving' => $isMoving,
+            'target_q' => $targetQ,
+            'target_r' => $targetR,
+            'current_task_type' => $taskType,
+        ];
     }
 
     /**
@@ -437,7 +540,7 @@ final readonly class TerritoryService
     {
         $this->completeDueRulerTasks();
 
-        $maxSpan = 45;
+        $maxSpan = 75;
         if (($maxQ - $minQ) > $maxSpan) {
             $maxQ = $minQ + $maxSpan;
         }
